@@ -17,6 +17,11 @@
 #include <string_view>
 #include <thread>
 
+#ifndef _WIN32
+#include <csignal>
+#include <sys/resource.h>
+#endif
+
 using namespace mado::query;
 using namespace mado::repository;
 
@@ -1348,6 +1353,111 @@ static void test_mtimes_invalid_records() {
     test(rejected);
 }
 
+static void test_mtimes_atomic_replacement() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const auto destination = tmp.path() / "index";
+    const auto previous = tmp.path() / "previous";
+    std::ofstream(destination) << "previous index";
+    std::filesystem::create_hard_link(destination, previous);
+
+    const auto result = repo.dump_mtimes(destination);
+    std::ifstream in(destination, std::ios::binary);
+    const std::string contents(std::istreambuf_iterator<char>(in), {});
+    std::ifstream old(previous, std::ios::binary);
+    const std::string old_contents(std::istreambuf_iterator<char>(old), {});
+
+    test(result == destination && contents == "mado-mtimes-v1 unix-nanoseconds\n" &&
+         old_contents == "previous index" &&
+         std::distance(std::filesystem::directory_iterator(tmp.path()),
+                       std::filesystem::directory_iterator{}) == 3);
+}
+
+#ifndef _WIN32
+static void test_mtimes_replaces_symlink() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const auto destination = tmp.path() / "index";
+    const auto target = tmp.path() / "target";
+    std::ofstream(target) << "previous index";
+    std::filesystem::create_symlink(target, destination);
+
+    repo.dump_mtimes(destination);
+    std::ifstream in(target, std::ios::binary);
+    const std::string contents(std::istreambuf_iterator<char>(in), {});
+    std::ifstream index(destination, std::ios::binary);
+    const std::string index_contents(std::istreambuf_iterator<char>(index), {});
+    test(!std::filesystem::is_symlink(destination) && contents == "previous index" &&
+         index_contents == "mado-mtimes-v1 unix-nanoseconds\n");
+}
+
+static void test_mtimes_failed_write() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const auto destination = tmp.path() / "index";
+    std::ofstream(destination) << "previous index";
+
+    struct File_Size_Limit {
+        rlimit previous{};
+        decltype(std::signal(SIGXFSZ, SIG_IGN)) handler;
+
+        File_Size_Limit() {
+            if (getrlimit(RLIMIT_FSIZE, &previous) != 0)
+                throw std::runtime_error("Cannot read file size limit");
+
+            handler = std::signal(SIGXFSZ, SIG_IGN);
+        }
+
+        ~File_Size_Limit() {
+            setrlimit(RLIMIT_FSIZE, &previous);
+            std::signal(SIGXFSZ, handler);
+        }
+    };
+
+    bool rejected = false;
+    {
+        File_Size_Limit limit;
+        auto restricted = limit.previous;
+        restricted.rlim_cur = 0;
+        if (setrlimit(RLIMIT_FSIZE, &restricted) != 0)
+            throw std::runtime_error("Cannot restrict file size");
+
+        try {
+            repo.dump_mtimes(destination);
+        } catch (const std::runtime_error &error) {
+            rejected = std::string(error.what()).starts_with("Cannot write mtime index");
+        }
+    }
+
+    std::ifstream in(destination, std::ios::binary);
+    const std::string contents(std::istreambuf_iterator<char>(in), {});
+    test(rejected && contents == "previous index" &&
+         std::distance(std::filesystem::directory_iterator(tmp.path()),
+                       std::filesystem::directory_iterator{}) == 2);
+}
+#endif
+
+static void test_mtimes_failed_replacement() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const auto destination = tmp.path() / "index";
+    std::filesystem::create_directory(destination);
+    std::ofstream(destination / "previous") << "previous index";
+
+    bool rejected = false;
+    try {
+        repo.dump_mtimes(destination);
+    } catch (const std::runtime_error &) {
+        rejected = true;
+    }
+
+    std::ifstream in(destination / "previous", std::ios::binary);
+    const std::string contents(std::istreambuf_iterator<char>(in), {});
+    test(rejected && contents == "previous index" &&
+         std::distance(std::filesystem::directory_iterator(tmp.path()),
+                       std::filesystem::directory_iterator{}) == 2);
+}
+
 static void test_mtimes_io_errors() {
     Temp_Dir tmp;
     const auto dir = make_entry(tmp.path(), "20260101-000000", "original");
@@ -1510,6 +1620,12 @@ int main() {
         {"Mtimes skips symlinks", "restore ordinary entries without changing symlink targets", test_mtimes_skips_symlinks},
         {"Mtimes strict rejects symlinks", "report symlinks before restoring any times", test_mtimes_strict_rejects_symlinks},
         {"Mtimes invalid records", "reject the entire invalid index before writes", test_mtimes_invalid_records},
+        {"Mtimes atomic replacement", "replace without truncating the previous file", test_mtimes_atomic_replacement},
+#ifndef _WIN32
+        {"Mtimes replaces symlink", "preserve the symlink target", test_mtimes_replaces_symlink},
+        {"Mtimes failed write", "preserve previous index after a write failure", test_mtimes_failed_write},
+#endif
+        {"Mtimes failed replacement", "preserve destination and clean temporary storage", test_mtimes_failed_replacement},
         {"Mtimes I/O errors", "missing input and protected destinations", test_mtimes_io_errors},
         {"Open finds MADO", "Repository::open finds MADO in cwd", test_open_finds_mado},
         {"Open finds MADO above", "Repository::open walks up the tree", test_open_finds_mado_above},

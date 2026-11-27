@@ -197,12 +197,17 @@ class Repository {
 
     /// Writes a sorted modification-time index for regular, non-symlink entry
     /// files and returns the destination path. An empty `file` selects the
-    /// default index path in the repository root.
+    /// default index path in the repository root. Writes to a temporary file beside
+    /// the destination and replaces it only after the complete file is closed.
+    /// A failed write or replacement preserves the previous index. Replacement
+    /// replaces a destination symlink itself, without modifying its target.
+    /// This does not guarantee durability across power loss.
     /// @throws Repository_Error If the destination would overwrite an entry file,
     /// an entry identifier is invalid, or a modification time is outside the
     /// index format's range.
     /// @throws std::runtime_error If resolving the destination, inspecting
-    /// entries, converting an entry path, or writing the index fails.
+    /// entries, converting an entry path, creating temporary storage, writing the
+    /// index, or replacing the destination fails.
     std::filesystem::path dump_mtimes(const std::filesystem::path &file = {}) const;
 
     /// Restores entry file modification times from the index and returns its

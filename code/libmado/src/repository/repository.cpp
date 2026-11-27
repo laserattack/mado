@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <exception>
@@ -24,6 +25,13 @@
 #include <string_view>
 #include <unordered_set>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace mado::repository {
 
@@ -653,15 +661,55 @@ std::filesystem::path Repository::dump_mtimes(const std::filesystem::path &file)
 
     std::sort(records.begin(), records.end());
 
-    std::ofstream out(destination, std::ios::binary);
-    out << MTIMES_HEADER << '\n';
+    // Reserve a unique sibling directory so concurrent writers never share a
+    // temporary file. Keeping it beside the destination permits atomic rename.
+    constexpr std::string_view TEMP_PREFIX = ".mado-mtimes-";
+    constexpr const char *TEMP_FILE = "index";
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    std::filesystem::path temporary_dir;
+    for (uint64_t attempt = 0;; ++attempt) {
+        temporary_dir = destination.parent_path() /
+            (std::string(TEMP_PREFIX) + std::to_string(stamp) + "-" + std::to_string(attempt));
+        std::error_code error;
+        const bool created = std::filesystem::create_directory(temporary_dir, error);
+        if (error)
+            throw std::filesystem::filesystem_error("Cannot write mtime index: create temporary directory",
+                                                    destination, temporary_dir, error);
+        if (created)
+            break;
+    }
 
-    for (const auto &[id, time] : records)
-        out << std::quoted(id) << '\t' << time << '\n';
+    try {
+        const auto temporary = temporary_dir / TEMP_FILE;
+        std::ofstream out(temporary, std::ios::binary);
+        out << MTIMES_HEADER << '\n';
 
-    out.close();
-    if (!out)
-        throw std::runtime_error("Cannot write mtime index " + destination.string());
+        for (const auto &[id, time] : records)
+            out << std::quoted(id) << '\t' << time << '\n';
+
+        out.close();
+        if (!out) {
+            const auto error = std::error_code(errno, std::generic_category());
+            throw std::runtime_error("Cannot write mtime index " + temporary.string() +
+                                     ": " + error.message());
+        }
+
+#ifdef _WIN32
+        // std::filesystem::rename does not replace existing files on Windows.
+        if (!MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING))
+            throw std::filesystem::filesystem_error("Cannot replace mtime index", temporary,
+                destination, std::error_code(GetLastError(), std::system_category()));
+#else
+        std::filesystem::rename(temporary, destination);
+#endif
+    } catch (...) {
+        std::error_code error;
+        std::filesystem::remove_all(temporary_dir, error);
+        throw;
+    }
+
+    std::error_code error;
+    std::filesystem::remove(temporary_dir, error);
 
     return destination;
 }
