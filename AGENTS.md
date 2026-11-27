@@ -129,6 +129,83 @@
 - Use exactly one `test()` call per test function. Combine multiple
   conditions in that call with `&&`.
 
+# Performance verification
+
+- When asked to investigate or improve performance, verify the running
+  program with external measurements and profilers. Code inspection alone
+  is not evidence of a bottleneck or an improvement. For performance-only
+  work, retain changes that demonstrate a benefit and check for regressions
+  in other relevant workloads; do not make blanket API or type changes.
+- Preserve a baseline executable before editing. Build baseline and candidate
+  with the same compiler, optimization settings, dependencies, and build type.
+  Record the baseline revision, working-tree changes, binary hashes, build
+  commands, tool versions, OS, and relevant hardware and thread settings.
+  Benchmark the final implementation, repeating affected scenarios after
+  subsequent changes. Keep sanitizer builds separate from timing builds.
+- Measure finished CLI executables outside the execution sandbox when its
+  overhead or restrictions can affect results. Compare both versions in the
+  same environment. Verify this environment instead of treating sandbox
+  timings as representative of normal program execution. Report unavailable
+  measurements and tooling limitations explicitly.
+- Use identical, reproducible datasets and arguments for each A/B pair.
+  Cover small and large repositories, including tens of thousands of notes
+  when relevant, metadata and body queries, Unicode, missing matches,
+  sorting and output formats, and sequential and parallel execution. Include
+  cases affected by the change, such as empty, duplicate, short, and long
+  metadata values. Reset isolated fixtures between runs of mutating commands.
+- Never attribute cache warming to an optimization. Do not compare a cold
+  baseline with a warmed candidate. Distinguish filesystem-cache state from
+  process startup and allocator state. Measure cold and warm workloads
+  separately when relevant, using a documented, reproducible method. A new
+  process alone does not establish a cold filesystem cache. If controlled
+  cold-cache measurements are unavailable, explicitly limit claims to warm
+  cache measurements; do not silently flush machine-wide caches.
+- Alternate or randomize baseline/candidate execution order. For substantive
+  claims, use at least nine measured A/B pairs per scenario in addition to
+  excluded warm-up runs. Repeat noisy or borderline cases and confirm results
+  in a separate series. Do not run builds, tests, allocation profilers, or
+  other avoidable resource-intensive work during timing measurements.
+- Collect individual runs in memory or temporary files, not just the fastest
+  result. Report medians, spread, and paired uncertainty estimates, such as
+  bootstrap confidence intervals.
+  Distinguish measurable improvements, noise, and regressions. Define whether
+  percentages describe reduced elapsed time or increased throughput; do not
+  present a microbenchmark speedup as an end-to-end speedup.
+- Collect elapsed time, user and system CPU time, and peak resident memory.
+  On macOS, use external tools such as `/usr/bin/time -l`, `sample`, or a
+  driver that captures per-process `wait4` resource usage. Use platform
+  equivalents elsewhere. Run sampling and filesystem tracing separately
+  from clean timing runs; `fs_usage` may require administrator access.
+- For allocation-related changes, separately measure allocation and free
+  events, cumulative allocated bytes, and relevant realloc/calloc activity;
+  peak RSS alone does not establish fewer allocations. On macOS, enable
+  `MallocStackLogging=1` and `MallocStackLoggingNoCompact=1`, capture full
+  history with `leaks --fullStackHistory --outputGraph=... --atExit -- ...`,
+  and inspect it with `malloc_history ... -allEvents`. Repeat profiles and
+  attribute events to the changed component when possible. Distinguish
+  allocator events from literal API-call counts and requested bytes from
+  live or peak memory. Do not use instrumented runtimes to claim speedups.
+- Check stdout, stderr, exit status, and relevant filesystem effects for
+  equivalence in each comparison. Use byte-for-byte output comparison or
+  saved hashes when appropriate. Explain intentional behavior differences
+  instead of silently changing the workload to make results comparable.
+- Use focused libmado microbenchmarks without disk I/O to separate computation
+  from filesystem effects. Include unchanged operations as controls and
+  validate checksums or other observable results so work cannot be optimized
+  away. For non-owning views, verify lifetimes, buffer reuse, empty values,
+  Unicode, and embedded null bytes; run AddressSanitizer/UBSan when available.
+- Present the measurement method, relevant workload parameters, results,
+  and conclusions in the final response. Do not persist reports or benchmark
+  artifacts unless the user explicitly requests them. During the task, keep
+  temporary datasets, binaries, profiler logs, scripts, reports, and separate
+  benchmark or sanitizer builds under an ignored project-local path such as
+  `build/`, directing temporary and allocator-log directories there too.
+  Before the final response, remove all such task-created artifacts, including
+  reports, raw measurements, hashes, reproduction material, and temporary
+  directories, even from ignored build directories. Check that no temporary
+  residue remains, including after failed commands. Only artifacts the user
+  explicitly asked to retain may remain after the response.
+
 # Versioning
 
 - Follow Semantic Versioning (`MAJOR.MINOR.PATCH`).

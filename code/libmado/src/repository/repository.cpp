@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <fstream>
@@ -40,6 +41,8 @@ constexpr std::string_view STATUS_PREFIX = "- STATUS:";
 constexpr std::string_view DEADLINE_PREFIX = "- DEADLINE:";
 
 constexpr int MAX_HEADER_LINES = 30;
+
+const size_t MAX_PRIORITY_DIGITS = std::to_string(mado::entry::MAX_PRIORITY).size();
 
 const std::string INVALID_SUFFIX_CHARS = std::string(INVALID_PATH_CHARS) + '.';
 
@@ -110,41 +113,49 @@ file_time_to_system_clock(std::filesystem::file_time_type ft) {
         std::filesystem::file_time_type::clock::to_sys(ft));
 }
 
-std::vector<std::string> split_tags(const std::string &s) {
+std::string_view trim_view(std::string_view text) {
+    constexpr std::string_view WHITESPACE = " \t\r\n";
+    const auto start = text.find_first_not_of(WHITESPACE);
+    if (start == std::string_view::npos)
+        return {};
+
+    const auto end = text.find_last_not_of(WHITESPACE);
+    return text.substr(start, end - start + 1);
+}
+
+std::vector<std::string> split_tags(std::string_view text) {
+    if (text.empty())
+        return {""};
+
     std::vector<std::string> tags;
-    std::unordered_set<std::string> seen;
+    std::unordered_set<std::string_view> seen;
 
-    std::stringstream ss(s);
-    std::string item;
-    while (std::getline(ss, item, ',')) {
-        mado::common::trim_inplace(item);
-        if (seen.insert(item).second)
-            tags.push_back(item);
+    for (;;) {
+        const auto separator = text.find(',');
+        const auto tag = trim_view(text.substr(0, separator));
+        if (seen.insert(tag).second)
+            tags.emplace_back(tag);
+
+        if (separator == std::string_view::npos)
+            break;
+        text.remove_prefix(separator + 1);
     }
-
-    // getline does not produce a trailing empty token for "a,"
-    if (!s.empty() && s.back() == ',') {
-        if (seen.insert("").second)
-            tags.push_back("");
-    }
-
-    if (tags.empty())
-        tags.push_back("");
 
     return tags;
 }
 
 // Parses "0".."999" into uint16_t. Returns std::nullopt on any error.
-std::optional<uint16_t> parse_priority(const std::string &s) {
-    if (s.empty() || s.size() > 3)
+std::optional<uint16_t> parse_priority(std::string_view text) {
+    if (text.empty() || text.size() > MAX_PRIORITY_DIGITS)
         return std::nullopt;
 
-    for (char c : s) {
-        if (!mado::common::is_digit(c))
-            return std::nullopt;
-    }
+    uint16_t priority = 0;
+    const auto result = std::from_chars(text.data(), text.data() + text.size(), priority);
+    if (result.ec != std::errc{} || result.ptr != text.data() + text.size() ||
+        priority > mado::entry::MAX_PRIORITY)
+        return std::nullopt;
 
-    return static_cast<uint16_t>(std::stoi(s));
+    return priority;
 }
 
 bool is_repository_directory(const std::filesystem::path &path, std::error_code &error) {
@@ -541,36 +552,27 @@ mado::entry::Entry Repository::load_one(const std::filesystem::path &entry_dir,
             break;
         }
 
-        mado::common::trim_inplace(line);
-        if (line.empty())
+        const auto header = trim_view(line);
+        if (header.empty())
             continue;
 
-        if (!has_name && line.starts_with(NAME_PREFIX)) {
-            line.erase(0, NAME_PREFIX.size());
-            mado::common::trim_inplace(line);
-            e.set_name(std::move(line));
+        if (!has_name && header.starts_with(NAME_PREFIX)) {
+            e.set_name(std::string(trim_view(header.substr(NAME_PREFIX.size()))));
             has_name = true;
-        } else if (!has_tags && line.starts_with(TAGS_PREFIX)) {
-            line.erase(0, TAGS_PREFIX.size());
-            mado::common::trim_inplace(line);
-            e.set_tags(split_tags(line));
+        } else if (!has_tags && header.starts_with(TAGS_PREFIX)) {
+            e.set_tags(split_tags(trim_view(header.substr(TAGS_PREFIX.size()))));
             has_tags = true;
-        } else if (!has_status && line.starts_with(STATUS_PREFIX)) {
-            line.erase(0, STATUS_PREFIX.size());
-            mado::common::trim_inplace(line);
-            e.set_status(std::move(line));
+        } else if (!has_status && header.starts_with(STATUS_PREFIX)) {
+            e.set_status(std::string(trim_view(header.substr(STATUS_PREFIX.size()))));
             has_status = true;
-        } else if (!has_priority && line.starts_with(PRIORITY_PREFIX)) {
-            line.erase(0, PRIORITY_PREFIX.size());
-            mado::common::trim_inplace(line);
-            if (auto p = parse_priority(line))
-                e.set_priority(*p);
+        } else if (!has_priority && header.starts_with(PRIORITY_PREFIX)) {
+            if (auto priority = parse_priority(trim_view(header.substr(PRIORITY_PREFIX.size()))))
+                e.set_priority(*priority);
             has_priority = true;
-        } else if (!has_deadline && line.starts_with(DEADLINE_PREFIX)) {
-            line.erase(0, DEADLINE_PREFIX.size());
-            mado::common::trim_inplace(line);
-            if (mado::common::is_timestamp(line))
-                e.set_deadline(std::move(line));
+        } else if (!has_deadline && header.starts_with(DEADLINE_PREFIX)) {
+            std::string deadline(trim_view(header.substr(DEADLINE_PREFIX.size())));
+            if (mado::common::is_timestamp(deadline))
+                e.set_deadline(std::move(deadline));
             has_deadline = true;
         }
     }

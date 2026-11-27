@@ -195,6 +195,39 @@ static void test_remove_parallel_loading() {
          remaining.failed.empty() && repo.find(nullptr).empty());
 }
 
+static void test_header_views_keep_owned_values() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const std::string long_tag = std::string(300, 'x') + "тег🙂";
+    const std::string name = std::string(200, 'n') + " имя";
+    const std::string content = " \t- NAME: \t" + name + " \t\r\n" +
+        "- TAGS: \t" + long_tag + " , , " + long_tag + ", short, \t,\r\n" +
+        "- STATUS: \tОТКРЫТО \t\r\n- PRIORITY: 007 \r\n" +
+        "- DEADLINE: 20261231-235959 \r\n\nbody preserved\n";
+    make_entry(tmp.path(), "20260101-000000", content);
+    make_entry(tmp.path(), "20260102-000000", "- NAME: Other\n- TAGS: different\n");
+
+    const auto entries = repo.find(parse("name ~ имя").get(), true);
+    test(entries.size() == 1 && entries[0].name() == name &&
+         entries[0].tags() == std::vector<std::string>({long_tag, "", "short"}) &&
+         entries[0].status() == "ОТКРЫТО" && entries[0].priority() == 7 &&
+         entries[0].deadline() == "20261231-235959" &&
+         entries[0].body() == content);
+}
+
+static void test_header_views_preserve_null_bytes() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const std::string tag("a\0b", 3);
+    const std::string content = "- NAME: Example\n- TAGS: " + tag + ", " + tag +
+        ", tail,\n- PRIORITY: " + std::string("1\0x", 3) + "\n";
+    make_entry(tmp.path(), "20260101-000000", content);
+
+    const auto entries = repo.find(nullptr);
+    test(entries.size() == 1 && entries[0].tags() ==
+         std::vector<std::string>({tag, "tail", ""}) && entries[0].priority() == 0);
+}
+
 static void test_find_body() {
     Temp_Dir tmp;
     const auto repo = Repository::init(tmp.path(), true);
@@ -1423,6 +1456,8 @@ static void test_create_rejects_nul_template_name() {
 
 int main() {
     std::vector<Test_Case> tests = {
+        {"Header views", "retain owned metadata and original body after buffer reuse", test_header_views_keep_owned_values},
+        {"Header null bytes", "keep byte-delimited tags and reject invalid priority", test_header_views_preserve_null_bytes},
         {"Find worker counts", "preserve filtering, order, and bodies across worker counts", test_find_worker_counts},
         {"Parallel find empty", "handle empty and removed repositories", test_find_parallel_empty_or_missing_repository},
         {"Parallel find errors", "propagate errors and join workers", test_find_parallel_propagates_errors},

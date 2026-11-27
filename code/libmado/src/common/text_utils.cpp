@@ -3,7 +3,9 @@
 #include <utf8proc/utf8proc.h>
 
 #include <cctype>
+#include <charconv>
 #include <string>
+#include <string_view>
 
 namespace mado::common {
 
@@ -137,8 +139,12 @@ bool is_timestamp(const std::string &str) {
     };
 
     auto to_int = [&](size_t from, size_t len) {
-        // All callers pass len <= 4, so int can't overflow
-        return std::stoi(str.substr(from, len));
+        // The fields have already been checked for digits and contain at
+        // most four characters, so conversion cannot fail or overflow.
+        const auto field = std::string_view(str).substr(from, len);
+        int value = 0;
+        std::from_chars(field.data(), field.data() + field.size(), value);
+        return value;
     };
 
     // YYYY: 0000-9999
