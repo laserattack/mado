@@ -10,3 +10,7 @@ project('mado',
 subdir('code/libmado')
 subdir('code/cli')
 subdir('code/test')
+
+run_target('check-coverage',
+           command: [import('python').find_installation(),
+                     files('scripts/check-coverage.py')])

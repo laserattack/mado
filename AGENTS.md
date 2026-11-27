@@ -117,6 +117,10 @@
 
 # Maintenance scripts
 
+- Keep project maintenance and verification scripts in `scripts/`.
+  Resolve project-relative paths from the script location so moving the
+  caller's working directory does not break them. Preserve intentionally
+  working-directory-relative behavior, such as the sample entry generator.
 - Prefer portable Python for entry generators and other maintenance scripts.
 - Do not add tests for generation or maintenance scripts, and do not document
   these scripts in README files unless the user explicitly requests it.
@@ -138,6 +142,36 @@
   distinct edge cases.
 - Use exactly one `test()` call per test function. Combine multiple
   conditions in that call with `&&`.
+
+# Coverage requirements
+
+- Run `python3 scripts/check-coverage.py` after changes to project code or tests.
+  The equivalent Meson target is `meson compile -C build check-coverage`
+  (reconfigure an existing build after adding the target).
+- Use Clang source-based coverage with matching `clang`, `clang++`,
+  `llvm-cov`, and `llvm-profdata` tools. Each invocation must run the full
+  test suite and generate a fresh report, even when tests or coverage checks
+  fail. A failed build or missing profiles must fail the command; never use
+  an old report as the result of a new invocation.
+- Require at least 95% line coverage, 95% function coverage, 90% region
+  coverage, and 90% branch-outcome coverage independently for libmado
+  and the CLI. Include project-owned headers and implementations; exclude
+  tests, vendored dependencies, and system headers. Missing coverage data
+  for a component or implementation file must fail the check.
+- These thresholds are project policy, not certification against an
+  external industrial standard. Aim for full coverage of meaningful
+  behavior; use `python3 scripts/check-coverage.py --strict` to require 100%.
+  Coverage does not replace assertions about results and error handling.
+- Add meaningful tests for uncovered behavior instead of lowering thresholds,
+  excluding project code, or adding execution without checking results.
+  Keep detailed library cases in the library suites and CLI wiring cases
+  in CLI integration tests.
+- Keep the fresh detailed report at `build/coverage.json`. Always print
+  uncovered source positions and branch outcomes so missing cases can be
+  located immediately. Run
+  `python3 scripts/coverage-report.py build/coverage.json --show-uncovered`
+  to inspect an existing report without running tests;
+  it does not replace the mandatory fresh coverage run.
 
 # Performance verification
 

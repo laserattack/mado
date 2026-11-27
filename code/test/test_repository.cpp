@@ -743,6 +743,28 @@ static void test_load_entry_old_t_separator() {
          entries[0].path() == entry_dir / "MAIN.md");
 }
 
+static void test_remove_with_predicate() {
+    Temp_Dir tmp;
+    const auto keep = make_entry(tmp.path(), "20260101-000000", "- NAME: keep\n- STATUS: open\n");
+    const auto remove = make_entry(tmp.path(), "20260102-000000", "- NAME: remove\n- STATUS: open\n");
+    const auto unrelated = make_entry(tmp.path(), "20260103-000000", "- NAME: unrelated\n- STATUS: closed\n");
+    const auto repo = Repository::open(tmp.path());
+    const auto filter = parse("status = open");
+    size_t visited = 0;
+    bool correct = true;
+
+    const auto result = repo->remove(filter.get(), [&](const mado::entry::Entry &entry) {
+        ++visited;
+        correct &= entry.status() == "open";
+        return entry.name() == "remove";
+    });
+
+    test(correct && visited == 2 && result.failed.empty() && result.removed.size() == 1 &&
+         result.removed[0].path() == remove / "MAIN.md" && !std::filesystem::exists(remove) &&
+         std::filesystem::is_regular_file(keep / "MAIN.md") &&
+         std::filesystem::is_regular_file(unrelated / "MAIN.md"));
+}
+
 static void test_remove() {
     Temp_Dir tmp;
     make_entry(tmp.path(), "20260101-120000", "- NAME: a\n");
@@ -1523,6 +1545,7 @@ int main() {
         {"Load entry dir suffix", "20260920-215549-serr", test_load_entry_suffix_dir},
         {"Load entry old T separator", "20260920T215549 -> 20260920-215549", test_load_entry_old_t_separator},
         {"Remove", "name = b removes only b", test_remove},
+        {"Remove with predicate", "confirm only matching entries and preserve rejected ones", test_remove_with_predicate},
         {"Remove partial failure", "continue after an OS deletion error", test_remove_partial_failure},
         {"Remove all failed", "return failed entries and OS errors", test_remove_all_failed},
         {"Remove no match", "nothing removed", test_remove_no_match},

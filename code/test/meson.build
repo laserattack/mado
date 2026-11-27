@@ -46,6 +46,8 @@ test_cli_sort_exe = executable('test_cli_sort',
 test('common', test_common_exe)
 test('entry', test_entry_exe)
 test('query', test_query_exe)
+test('query_print', import('python').find_installation(),
+     args: [files('test_query_print.py'), test_query_exe])
 test('interpreter', test_interpreter_exe)
 test('repository', test_repository_exe)
 test('cli_sort', test_cli_sort_exe)

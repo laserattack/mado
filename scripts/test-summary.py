@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 BUILD_DIR = "build"
 TEST_LOG = Path("meson-logs") / "testlog.txt"
 SUMMARY_MARKER = "tests passed"

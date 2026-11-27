@@ -1,5 +1,6 @@
 #include "test_utils.hpp"
 
+#include <mado/common/fuzzy_match.hpp>
 #include <mado/common/glob_pattern.hpp>
 #include <mado/common/text_utils.hpp>
 #include <mado/common/thread_group.hpp>
@@ -11,6 +12,17 @@
 #include <utility>
 
 using namespace mado::common;
+
+static void test_fuzzy_matching_boundaries() {
+    test(fuzzy_match("", "", false) == 100 &&
+         fuzzy_match("", "anything", true) == 100 &&
+         fuzzy_match("fB", "fooBar", false) == 141 &&
+         fuzzy_match("fb", "foo_bar", false) == 140 &&
+         fuzzy_match("AB", "ab", true) == 115 &&
+         !fuzzy_match("AB", "ab", false).has_value() &&
+         !fuzzy_match("longer", "short", true).has_value() &&
+         !fuzzy_match("ba", "ab", true).has_value());
+}
 
 static void test_glob_matching() {
     struct Match_Case {
@@ -160,6 +172,7 @@ static void test_timestamp_validation() {
 
 int main() {
     const std::vector<Test_Case> tests = {
+        {"Fuzzy matching boundaries", "empty patterns, case, order and word boundaries", test_fuzzy_matching_boundaries},
         {"Thread group failed start", "keep existing threads joinable after callable construction fails", test_thread_group_failed_start},
         {"Thread group", "join explicitly, repeatedly, and on destruction", test_thread_group_joins},
         {"Glob matching", "wildcards, sets, escapes and full byte matching", test_glob_matching},

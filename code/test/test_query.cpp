@@ -36,10 +36,40 @@ static void test_token_creation_default() {
 }
 
 static void test_token_type_to_string() {
-    test(token_type_to_string(Token_Type::Number) == "Number" &&
-         token_type_to_string(Token_Type::Gt) == "Gt" &&
-         token_type_to_string(Token_Type::Lparen) == "Lparen" &&
-         token_type_to_string(Token_Type::And) == "And");
+    const std::pair<Token_Type, const char *> cases[] = {
+        {Token_Type::Priority, "Priority"}, {Token_Type::Tag, "Tag"},
+        {Token_Type::Status, "Status"}, {Token_Type::Body, "Body"},
+        {Token_Type::Name, "Name"}, {Token_Type::Path, "Path"},
+        {Token_Type::Time, "Time"}, {Token_Type::Deadline, "Deadline"},
+        {Token_Type::Mtime, "Mtime"}, {Token_Type::Any, "Any"},
+        {Token_Type::Number, "Number"}, {Token_Type::String, "String"},
+        {Token_Type::Timestamp, "Timestamp"}, {Token_Type::All, "All"},
+        {Token_Type::Untagged, "Untagged"}, {Token_Type::Unstatused, "Unstatused"},
+        {Token_Type::Unnamed, "Unnamed"}, {Token_Type::Unprioritized, "Unprioritized"},
+        {Token_Type::Undeadlined, "Undeadlined"}, {Token_Type::Allof, "Allof"},
+        {Token_Type::Anyof, "Anyof"}, {Token_Type::In, "In"}, {Token_Type::Has, "Has"},
+        {Token_Type::And, "And"}, {Token_Type::Or, "Or"}, {Token_Type::Xor, "Xor"},
+        {Token_Type::Not, "Not"}, {Token_Type::Gt, "Gt"}, {Token_Type::Lt, "Lt"},
+        {Token_Type::Ge, "Ge"}, {Token_Type::Le, "Le"}, {Token_Type::Eq, "Eq"},
+        {Token_Type::Ne, "Ne"}, {Token_Type::Substr, "Substr"}, {Token_Type::Nsubstr, "Nsubstr"},
+        {Token_Type::Fuzzy, "Fuzzy"}, {Token_Type::Nfuzzy, "Nfuzzy"},
+        {Token_Type::Starts, "Starts"}, {Token_Type::Nstarts, "Nstarts"},
+        {Token_Type::Ends, "Ends"}, {Token_Type::Nends, "Nends"},
+        {Token_Type::Glob, "Glob"}, {Token_Type::Nglob, "Nglob"},
+        {Token_Type::Lparen, "Lparen"}, {Token_Type::Rparen, "Rparen"},
+        {Token_Type::Comma, "Comma"}, {Token_Type::DotDot, "DotDot"},
+        {Token_Type::Lbracket, "Lbracket"}, {Token_Type::Rbracket, "Rbracket"},
+        {Token_Type::End, "End"}, {Token_Type::Invalid, "Invalid"},
+    };
+
+    bool correct = true;
+    for (const auto &[type, name] : cases)
+        correct &= token_type_to_string(type) == name &&
+                   token_is_keyword(type) == (static_cast<uint16_t>(type) <= MAX_KEYWORD_VALUE);
+    test(correct && token_type_to_string(static_cast<Token_Type>(MAX_KEYWORD_VALUE)) == "Unknown" &&
+         !token_is_keyword(static_cast<Token_Type>(MAX_KEYWORD_VALUE)) &&
+         token_type_to_string(static_cast<Token_Type>(-1)) == "Unknown" &&
+         !token_is_keyword(static_cast<Token_Type>(-1)));
 }
 
 // lexer
