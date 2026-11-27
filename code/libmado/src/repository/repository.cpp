@@ -1,6 +1,7 @@
 #include <mado/repository/repository.hpp>
 
 #include <mado/common/text_utils.hpp>
+#include <mado/common/thread_group.hpp>
 #include <mado/common/time_utils.hpp>
 #include <mado/interpreter/interpreter.hpp>
 
@@ -9,11 +10,13 @@
 #include <charconv>
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <fstream>
-#include <future>
 #include <iomanip>
 #include <iterator>
+#include <latch>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -302,22 +305,42 @@ std::vector<mado::entry::Entry> Repository::find(
         }
     };
 
-    worker_count = std::min(worker_count, paths.size());
-    // Futures are destroyed before the state captured by the workers, also
-    // joining started workers when loading or thread creation throws.
-    std::vector<std::future<void>> workers;
-    workers.reserve(worker_count);
+    std::latch start(1);
+    std::mutex error_mutex;
+    std::exception_ptr worker_error;
+
+    // The group joins started workers before their captured state is
+    // destroyed, also when loading or thread creation throws.
+    mado::common::Thread_Group workers;
     try {
-        for (size_t worker = 1; worker < worker_count; ++worker)
-            workers.push_back(std::async(std::launch::async, load_entries));
+        for (size_t worker = 1; worker < worker_count; ++worker) {
+            workers.start([&] {
+                start.wait();
+                try {
+                    load_entries();
+                } catch (...) {
+                    std::lock_guard lock(error_mutex);
+                    if (!worker_error)
+                        worker_error = std::current_exception();
+                }
+            });
+        }
     } catch (const std::system_error &error) {
         stopped.store(true, std::memory_order_relaxed);
+        start.count_down();
         throw std::system_error(error.code(), "Cannot start entry loader for " + root_.string());
+    } catch (...) {
+        stopped.store(true, std::memory_order_relaxed);
+        start.count_down();
+        throw;
     }
 
+    start.count_down();
     load_entries();
-    for (auto &worker : workers)
-        worker.get();
+    workers.join();
+
+    if (worker_error)
+        std::rethrow_exception(worker_error);
 
     std::vector<mado::entry::Entry> result;
     for (auto &entry : matches) {

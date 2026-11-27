@@ -50,6 +50,20 @@ class Cli_Tests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         return path
 
+    def test_jobs_parallel_sort(self):
+        for index in range(9001):
+            self.entry(f"20260101-000000 entry-{index}",
+                       f"- NAME: Entry {index % 13}\n- PRIORITY: {index % 7}\n"
+                       f"- TAGS: a, bc\n\nbody-{index % 11}\n")
+        checks = []
+        for spec in ("+priority,-body", "-name,+tags"):
+            sequential = self.run_mado("ls", "-j", "1", "-format", "path", "-sort", spec)
+            parallel = self.run_mado("ls", "-j", "4", "-format", "path", "-sort", spec)
+            checks.append(sequential.returncode == 0 and sequential.stderr == "" and
+                          len(sequential.stdout.splitlines()) == 9001 and
+                          self.check_output(parallel, sequential.stdout))
+        self.test(all(checks))
+
     def test_jobs_listing_and_info(self):
         for index in range(16):
             self.entry(f"20260101-000000 entry-{index}",

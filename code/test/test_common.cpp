@@ -2,9 +2,12 @@
 
 #include <mado/common/glob_pattern.hpp>
 #include <mado/common/text_utils.hpp>
+#include <mado/common/thread_group.hpp>
 
+#include <atomic>
 #include <cstdlib>
 #include <memory>
+#include <stdexcept>
 #include <utility>
 
 using namespace mado::common;
@@ -77,6 +80,44 @@ static void test_glob_syntax_errors() {
     test(correct);
 }
 
+static void test_thread_group_joins() {
+    std::atomic<int> visited{0};
+    bool joined = false;
+    {
+        mado::common::Thread_Group workers;
+        workers.start([&] { ++visited; });
+        workers.start([&] { ++visited; });
+        workers.join();
+        workers.join();
+        joined = visited.load() == 2;
+        workers.start([&] { ++visited; });
+    }
+    test(joined && visited.load() == 3);
+}
+
+static void test_thread_group_failed_start() {
+    struct Throwing_Function {
+        Throwing_Function() = default;
+        Throwing_Function(const Throwing_Function &) {
+            throw std::runtime_error("test callable copy failed");
+        }
+        void operator()() const {}
+    };
+
+    std::atomic<int> visited{0};
+    mado::common::Thread_Group workers;
+    workers.start([&] { ++visited; });
+    const Throwing_Function function;
+    bool rejected = false;
+    try {
+        workers.start(function);
+    } catch (const std::runtime_error &) {
+        rejected = true;
+    }
+    workers.join();
+    test(rejected && visited.load() == 1);
+}
+
 static void test_trim() {
     const std::pair<const char *, const char *> cases[] = {
         {"", ""}, {" \t\r\n", ""}, {"value", "value"},
@@ -119,6 +160,8 @@ static void test_timestamp_validation() {
 
 int main() {
     const std::vector<Test_Case> tests = {
+        {"Thread group failed start", "keep existing threads joinable after callable construction fails", test_thread_group_failed_start},
+        {"Thread group", "join explicitly, repeatedly, and on destruction", test_thread_group_joins},
         {"Glob matching", "wildcards, sets, escapes and full byte matching", test_glob_matching},
         {"Long glob patterns", "grow command storage and backtrack through wildcards", test_glob_long_patterns},
         {"Glob syntax errors", "error types, byte positions and failed wrapper matching", test_glob_syntax_errors},

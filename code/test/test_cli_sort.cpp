@@ -6,9 +6,11 @@
 #include <mado/query/parser.hpp>
 #include <mado/repository/repository.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 
 namespace {
@@ -79,6 +81,97 @@ bool check_body_loading(const std::string &query, const std::string &sort_spec,
 }
 
 } // namespace
+
+static void test_parallel_sort_field_matrix() {
+    constexpr size_t ENTRY_COUNT = 17003;
+    std::vector<mado::entry::Entry> original(ENTRY_COUNT);
+    for (size_t index = 0; index < ENTRY_COUNT; ++index) {
+        auto &entry = original[index];
+        entry.set_path(std::to_string(index));
+        const auto group = index * 7919 % 13;
+        entry.set_name("Имя " + std::to_string(group));
+        entry.set_body(std::string(100, 'x') + std::to_string(group));
+        entry.set_priority(static_cast<uint16_t>(group));
+        entry.set_status(group % 2 ? "open" : "closed");
+        entry.set_tags(group % 2 ? std::vector<std::string>{"a", "bc"} :
+                                  std::vector<std::string>{"ab", "c"});
+        entry.set_time(group % 2 ? "20260101" : "20260201");
+        entry.set_mtime(entry.time());
+        entry.set_deadline(entry.time());
+    }
+
+    bool correct = true;
+    for (const auto field : {cli::Sort_Field::Time, cli::Sort_Field::Mtime,
+                             cli::Sort_Field::Path, cli::Sort_Field::Name,
+                             cli::Sort_Field::Priority, cli::Sort_Field::Deadline,
+                             cli::Sort_Field::Status, cli::Sort_Field::Tags,
+                             cli::Sort_Field::Body}) {
+        for (bool descending : {false, true}) {
+            const std::vector<cli::Sort_Criterion> criteria = {{field, descending}};
+            auto expected = original;
+            cli::sort_entries(expected, criteria);
+            for (size_t workers : {size_t{1}, size_t{2}, size_t{3}, size_t{4},
+                                    size_t{7}}) {
+                auto entries = original;
+                cli::sort_entries(entries, criteria, workers);
+                for (size_t index = 0; index < entries.size(); ++index)
+                    correct &= entries[index].path() == expected[index].path();
+            }
+        }
+    }
+
+    const std::vector<cli::Sort_Criterion> criteria = {
+        {cli::Sort_Field::Status, false}, {cli::Sort_Field::Priority, true},
+        {cli::Sort_Field::Name, false},
+    };
+    auto expected = original;
+    cli::sort_entries(expected, criteria);
+    auto entries = original;
+    cli::sort_entries(entries, criteria, 4);
+    for (size_t index = 0; index < entries.size(); ++index)
+        correct &= entries[index].path() == expected[index].path();
+
+    test(correct);
+}
+
+static void test_parallel_sort_empty_and_small_inputs() {
+    bool correct = true;
+    for (size_t count : {size_t{0}, size_t{1}, size_t{37}}) {
+        std::vector<mado::entry::Entry> original(count);
+        for (size_t index = 0; index < count; ++index) {
+            original[index].set_path(std::to_string(index));
+            original[index].set_name(std::to_string(count - index));
+        }
+        auto entries = original;
+        cli::sort_entries(entries, {}, size_t{7});
+        for (size_t index = 0; index < count; ++index)
+            correct &= entries[index].path() == original[index].path();
+
+        cli::sort_entries(original, {{cli::Sort_Field::Name, false}});
+        cli::sort_entries(entries, {{cli::Sort_Field::Name, false}}, 4);
+        for (size_t index = 0; index < count; ++index)
+            correct &= entries[index].path() == original[index].path();
+    }
+    test(correct);
+}
+
+static void test_parallel_sort_rejects_invalid_workers() {
+    std::vector<mado::entry::Entry> entries(1);
+    bool rejected = false;
+    try {
+        cli::sort_entries(entries, {{cli::Sort_Field::Name, false}}, 0);
+    } catch (const cli::Sort_Error &) {
+        rejected = true;
+    }
+    bool too_many_rejected = false;
+    try {
+        cli::sort_entries(entries, {{cli::Sort_Field::Name, false}},
+                          std::numeric_limits<size_t>::max());
+    } catch (const cli::Sort_Error &) {
+        too_many_rejected = true;
+    }
+    test(rejected && too_many_rejected && entries.size() == 1);
+}
 
 static void test_no_body_in_filter_or_sort() {
     test(check_body_loading("name = Same", "+name,+time", false));
@@ -180,6 +273,9 @@ static void test_sort_ties_and_empty_criteria() {
 
 int main() {
     const std::vector<Test_Case> tests = {
+        {"Parallel sort matrix", "all fields, directions, stable ties and secondary keys", test_parallel_sort_field_matrix},
+        {"Parallel sort small inputs", "empty criteria, empty ranges and small ranges", test_parallel_sort_empty_and_small_inputs},
+        {"Parallel sort invalid workers", "reject zero and unsupported counts before sorting", test_parallel_sort_rejects_invalid_workers},
         {"Sort field matrix", "all fields in both directions, including equal values", test_sort_field_matrix},
         {"Sort ties", "empty criteria, stable ties and secondary criteria", test_sort_ties_and_empty_criteria},
         {"No body", "metadata filter and sort leave body empty", test_no_body_in_filter_or_sort},

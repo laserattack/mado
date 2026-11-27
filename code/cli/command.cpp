@@ -26,13 +26,6 @@ namespace cli {
 
 namespace {
 
-const std::string WORKER_COUNT_DESCRIPTION = "Number of loading threads (default: " +
-    std::to_string(mado::repository::DEFAULT_WORKER_COUNT) + ")";
-
-void add_worker_count_flag(Flag_Context &flags, char **value) {
-    flags.add_string(value, {"j", "jobs", "-jobs"}, nullptr, WORKER_COUNT_DESCRIPTION.c_str());
-}
-
 bool parse_worker_count(const char *value, size_t &worker_count) {
     worker_count = mado::repository::DEFAULT_WORKER_COUNT;
     if (!value)
@@ -115,7 +108,7 @@ class Ls_Command : public Command {
 
         // Declare flags
         char *jobs = nullptr;
-        add_worker_count_flag(c, &jobs);
+        c.add_string(&jobs, {"j", "jobs", "-jobs"}, nullptr, "Number of worker threads");
         char *format_name = nullptr;
         c.add_string(&format_name, {"format", "f", "-format"}, "default", "Output format");
         char *sort_spec = nullptr;
@@ -206,7 +199,7 @@ class Ls_Command : public Command {
         // Empty query = all entries
         auto entries = repo->find(ast.get(), sort_uses_field(sort_criteria, Sort_Field::Body), worker_count);
 
-        sort_entries(entries, sort_criteria);
+        sort_entries(entries, sort_criteria, worker_count);
 
         if (only_hidden) {
             for (const auto &flag : hide_flags)
@@ -237,7 +230,7 @@ class Rm_Command : public Command {
 
         // Declare flags
         char *jobs = nullptr;
-        add_worker_count_flag(c, &jobs);
+        c.add_string(&jobs, {"j", "jobs", "-jobs"}, nullptr, "Number of worker threads");
         bool interactive = false;
         c.add_bool(&interactive, {"interactive", "-interactive"},
                    "Ask before removing each entry");
@@ -470,7 +463,7 @@ class Info_Command : public Command {
              int argc, char **argv) const override {
         Flag_Context c(name.c_str());
         char *jobs = nullptr;
-        add_worker_count_flag(c, &jobs);
+        c.add_string(&jobs, {"j", "jobs", "-jobs"}, nullptr, "Number of worker threads");
         char *format_name = nullptr;
         bool dir_only = false;
         c.add_string(&format_name, {"format", "f", "-format"}, "default", "Output format");

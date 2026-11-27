@@ -35,6 +35,11 @@
 - When existing patterns differ, prefer the pattern used by the closest
   analogous code that complies with these instructions. Keep unrelated
   code unchanged, and explain any necessary departure from that pattern.
+- Do not introduce helpers or global variables solely to deduplicate short
+  declarations or descriptive text when analogous code keeps them inline.
+  For example, register command flags directly alongside the existing flags;
+  do not add registration wrappers or global description strings for one flag.
+  Sharing behavioral values does not require sharing their surrounding code.
 - Before finishing, compare the changed code with its analogues and
   resolve unintended inconsistencies.
 
@@ -68,6 +73,11 @@
 - Build diagnostics, help text, and other derived output from those same
   constants. Do not repeat their values inside string literals: validation
   rules and their descriptions must stay consistent when a constant changes.
+- These requirements apply to behavioral values, not ordinary labels or
+  descriptions. Keep such text inline when that is the established pattern.
+  Do not add default values or limits to descriptions merely to demonstrate
+  constant reuse. When derived text is needed, construct it in the narrowest
+  appropriate scope without introducing unnecessary globals or wrappers.
 
 # Error handling
 

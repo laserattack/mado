@@ -71,9 +71,11 @@ Commands find the nearest `MADO/` directory in the current directory or its ance
 Run `mado help <command>` for details.
 
 `ls`, `rm`, and `info` accept `-j N` (also `-jobs N` or `--jobs N`) to load
-and filter entries using up to N threads. The default is 1, which keeps the
-sequential traversal. N must be a positive integer. Output, confirmation prompts,
-and deletion remain sequential; result order is preserved.
+and filter entries using N threads, including the calling thread. The default
+is 1, which keeps the sequential traversal. For `ls`, the same thread count also
+applies to stable sorting, even for small or empty results. N must be a positive
+integer. Output, confirmation prompts, and deletion remain sequential; result
+order is preserved.
 
 ```sh
 mado ls -j 4 'status = open'

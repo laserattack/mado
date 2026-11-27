@@ -80,16 +80,17 @@ class Repository {
     std::vector<mado::entry::Entry> find(const mado::query::Ast_Node *filter,
                                        bool load_body = false) const;
 
-    /// Loads and filters entries with up to `worker_count` threads, including
+    /// Loads and filters entries with `worker_count` threads, including
     /// the calling thread, preserving directory iteration order. A count of
-    /// DEFAULT_WORKER_COUNT uses the sequential implementation.
+    /// DEFAULT_WORKER_COUNT uses the sequential implementation. The requested
+    /// thread count is not reduced for small or empty repositories.
     /// Full MAIN.md text is read into
     /// Entry::body() when `load_body` is true or the filter contains a Body
     /// comparison, including nested comparisons; otherwise body() is empty.
     /// Invalid entries are skipped.
     /// Returns an empty result if the repository cannot be opened for iteration.
     /// @throws Repository_Error If `worker_count` is zero.
-    /// @throws std::system_error If a worker thread cannot be started.
+    /// @throws std::system_error If starting or joining a worker thread fails.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
     /// @throws std::runtime_error If advancing directory iteration, inspecting
@@ -112,10 +113,10 @@ class Repository {
     /// Removes each matching entry directory recursively. Successful removals
     /// are listed in `removed`; per-entry deletion failures are listed in
     /// `failed` with their OS error. Matching entries are loaded before any
-    /// deletion occurs. Loading and filtering use up to `worker_count` threads;
+    /// deletion occurs. Loading and filtering use `worker_count` threads;
     /// deletion remains sequential.
     /// @throws Repository_Error If `worker_count` is zero.
-    /// @throws std::system_error If a worker thread cannot be started.
+    /// @throws std::system_error If starting or joining a worker thread fails.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
     /// @throws std::runtime_error If advancing directory iteration, inspecting
@@ -144,10 +145,10 @@ class Repository {
     /// deletion; entries declined by the callback are omitted from the result.
     /// Successful removals are listed in `removed`; per-entry deletion failures
     /// are listed in `failed` with their OS error. Matching entries are loaded
-    /// before any deletion occurs. Loading and filtering use up to
+    /// before any deletion occurs. Loading and filtering use
     /// `worker_count` threads; callbacks and deletion remain sequential.
     /// @throws Repository_Error If `worker_count` is zero.
-    /// @throws std::system_error If a worker thread cannot be started.
+    /// @throws std::system_error If starting or joining a worker thread fails.
     /// @throws Any exception thrown by `should_remove`.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
