@@ -50,6 +50,45 @@ class Cli_Tests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         return path
 
+    def test_jobs_listing_and_info(self):
+        for index in range(16):
+            self.entry(f"20260101-000000 entry-{index}",
+                       f"- NAME: Entry {index}\n- STATUS: open\n\nneedle\n")
+        checks = []
+        for command, args in (("ls", ("-format", "jsonl", "-sort", "+name", "body ~ needle")),
+                              ("info", ("-format", "jsonl"))):
+            baseline = self.run_mado(command, *args)
+            checks.append(baseline.returncode == 0 and baseline.stderr == "")
+            for flag in ("-j", "-jobs", "--jobs"):
+                for workers in ("1", "4", "32"):
+                    result = self.run_mado(command, flag, workers, *args)
+                    checks.append(self.check_output(result, baseline.stdout))
+        self.test(all(checks))
+
+    def test_jobs_invalid(self):
+        entry = self.entry("20260101-000000", "- NAME: Example\n")
+        checks = []
+        for command in ("ls", "info", "rm"):
+            query = ("all",) if command == "rm" else ()
+            for value in ("0", "-1", "abc", "1.5", "4x", "", "184467440737095516160"):
+                result = self.run_mado(command, "-j", value, *query)
+                checks.append(self.check_error(result, "Invalid job count"))
+            missing = self.run_mado(command, "-j")
+            checks.append(self.check_error(missing, "Usage:"))
+        self.test(all(checks) and entry.exists())
+
+    def test_jobs_interactive_remove(self):
+        first = self.entry("20260101-000000", "- NAME: First\n")
+        second = self.entry("20260102-000000", "- NAME: Second\n")
+        baseline = self.run_mado("ls", "-format", "path")
+        paths = baseline.stdout.splitlines()
+        result = self.run_mado("rm", "-j", "4", "-interactive", "-format", "path", "all",
+                               input="y\nn\n")
+        self.test(result.returncode == 0 and result.stdout == paths[0] + "\n" and
+                  result.stderr.count("[y/N]") == 2 and
+                  not Path(paths[0]).exists() and Path(paths[1]).exists() and
+                  first != second)
+
     def test_ls_body_keeps_output_formats(self):
         entry = self.entry("20260101-000000", "- NAME: Example\n\nbody-only needle\n")
         self.entry("20260102-000000", "- NAME: Other\n")

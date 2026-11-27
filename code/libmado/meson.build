@@ -28,10 +28,14 @@ libmado_src = [
   'src/repository/repository.cpp',
 ]
 
+threads_dep = dependency('threads')
+
 libmado = static_library('mado',
                          libmado_src,
+                         dependencies: threads_dep,
                          include_directories: [libmado_inc, libmado_private_inc])
 
 libmado_dep = declare_dependency(
+  dependencies: threads_dep,
   link_with: libmado,
   include_directories: libmado_inc)

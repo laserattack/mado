@@ -5,9 +5,11 @@
 #include <mado/interpreter/interpreter.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <fstream>
+#include <future>
 #include <iomanip>
 #include <iterator>
 #include <limits>
@@ -229,22 +231,111 @@ Repository Repository::init(const std::filesystem::path &where, bool force) {
 std::vector<mado::entry::Entry> Repository::find(
     const mado::query::Ast_Node *filter, bool load_body) const {
 
+    return find(filter, load_body, DEFAULT_WORKER_COUNT);
+}
+
+std::vector<mado::entry::Entry> Repository::find(
+    const mado::query::Ast_Node *filter, bool load_body, size_t worker_count) const {
+
+    if (worker_count == 0)
+        throw Repository_Error("Worker count must be at least " + std::to_string(DEFAULT_WORKER_COUNT));
+
+    if (worker_count == DEFAULT_WORKER_COUNT) {
+        std::vector<mado::entry::Entry> result;
+        for_each_matching(filter, [&](mado::entry::Entry entry) {
+            result.push_back(std::move(entry));
+            return true;
+        }, load_body);
+        return result;
+    }
+
+    std::error_code ec;
+    if (!std::filesystem::is_directory(root_, ec))
+        return {};
+
+    std::vector<std::filesystem::path> paths;
+    for (const auto &dir_entry : std::filesystem::directory_iterator(root_, ec)) {
+        if (ec)
+            break;
+        paths.push_back(dir_entry.path());
+    }
+
+    load_body = load_body || mado::query::ast_uses_field(filter, mado::query::Ast_Comparison_Field::Body);
+    std::vector<std::optional<mado::entry::Entry>> matches(paths.size());
+    std::atomic<size_t> next_index{0};
+    std::atomic<bool> stopped{false};
+    const auto load_entries = [&] {
+        mado::interpreter::Interpreter interp;
+        try {
+            while (!stopped.load(std::memory_order_relaxed)) {
+                const auto index = next_index.fetch_add(1, std::memory_order_relaxed);
+                if (index >= paths.size())
+                    return;
+
+                if (!std::filesystem::is_directory(paths[index]))
+                    continue;
+
+                try {
+                    auto entry = load_one(paths[index], load_body);
+                    if (interp.evaluate(filter, entry))
+                        matches[index] = std::move(entry);
+                } catch (const Repository_Error &) {
+                    // MAIN.md is missing or is not a regular file.
+                } catch (const mado::entry::Entry_Error &) {
+                    // The directory name is not a valid timestamp.
+                }
+            }
+        } catch (...) {
+            stopped.store(true, std::memory_order_relaxed);
+            throw;
+        }
+    };
+
+    worker_count = std::min(worker_count, paths.size());
+    // Futures are destroyed before the state captured by the workers, also
+    // joining started workers when loading or thread creation throws.
+    std::vector<std::future<void>> workers;
+    workers.reserve(worker_count);
+    try {
+        for (size_t worker = 1; worker < worker_count; ++worker)
+            workers.push_back(std::async(std::launch::async, load_entries));
+    } catch (const std::system_error &error) {
+        stopped.store(true, std::memory_order_relaxed);
+        throw std::system_error(error.code(), "Cannot start entry loader for " + root_.string());
+    }
+
+    load_entries();
+    for (auto &worker : workers)
+        worker.get();
+
     std::vector<mado::entry::Entry> result;
-    for_each_matching(filter, [&](mado::entry::Entry e) {
-        result.push_back(std::move(e));
-        return true;
-    }, load_body);
+    for (auto &entry : matches) {
+        if (entry)
+            result.push_back(std::move(*entry));
+    }
     return result;
 }
 
 Remove_Result Repository::remove(const mado::query::Ast_Node *filter) const {
-    return remove(filter, [](const mado::entry::Entry &) { return true; });
+    return remove(filter, DEFAULT_WORKER_COUNT);
+}
+
+Remove_Result Repository::remove(const mado::query::Ast_Node *filter, size_t worker_count) const {
+    return remove(filter, [](const mado::entry::Entry &) { return true; }, worker_count);
 }
 
 Remove_Result Repository::remove(
     const mado::query::Ast_Node *filter,
     const std::function<bool(const mado::entry::Entry &)> &should_remove) const {
-    auto entries = find(filter);
+    return remove(filter, should_remove, DEFAULT_WORKER_COUNT);
+}
+
+Remove_Result Repository::remove(
+    const mado::query::Ast_Node *filter,
+    const std::function<bool(const mado::entry::Entry &)> &should_remove,
+    size_t worker_count) const {
+
+    auto entries = find(filter, false, worker_count);
     Remove_Result result;
     result.removed.reserve(entries.size());
     result.failed.reserve(entries.size());

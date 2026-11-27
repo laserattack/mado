@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -14,6 +15,8 @@
 namespace mado::repository {
 
 inline constexpr const char *TEMPLATE_DIR_NAMES[] = {"templates", ".templates", "_templates"};
+
+inline constexpr size_t DEFAULT_WORKER_COUNT = 1;
 
 inline constexpr char ENTRY_DIR[] = "MADO";
 
@@ -75,7 +78,25 @@ class Repository {
     /// a directory entry, or reading an entry fails, or if an entry's path
     /// or modification time cannot be converted during loading or matching.
     std::vector<mado::entry::Entry> find(const mado::query::Ast_Node *filter,
-                                         bool load_body = false) const;
+                                       bool load_body = false) const;
+
+    /// Loads and filters entries with up to `worker_count` threads, including
+    /// the calling thread, preserving directory iteration order. A count of
+    /// DEFAULT_WORKER_COUNT uses the sequential implementation.
+    /// Full MAIN.md text is read into
+    /// Entry::body() when `load_body` is true or the filter contains a Body
+    /// comparison, including nested comparisons; otherwise body() is empty.
+    /// Invalid entries are skipped.
+    /// Returns an empty result if the repository cannot be opened for iteration.
+    /// @throws Repository_Error If `worker_count` is zero.
+    /// @throws std::system_error If a worker thread cannot be started.
+    /// @throws std::bad_variant_access If an Any comparison has neither
+    /// a numeric nor a string value.
+    /// @throws std::runtime_error If advancing directory iteration, inspecting
+    /// a directory entry, or reading an entry fails, or if an entry's path
+    /// or modification time cannot be converted during loading or matching.
+    std::vector<mado::entry::Entry> find(const mado::query::Ast_Node *filter,
+                                       bool load_body, size_t worker_count) const;
 
     /// Removes each matching entry directory recursively. Successful removals
     /// are listed in `removed`; per-entry deletion failures are listed in
@@ -87,6 +108,20 @@ class Repository {
     /// a directory entry, or reading an entry fails, or if an entry's path
     /// or modification time cannot be converted during loading or matching.
     Remove_Result remove(const mado::query::Ast_Node *filter) const;
+
+    /// Removes each matching entry directory recursively. Successful removals
+    /// are listed in `removed`; per-entry deletion failures are listed in
+    /// `failed` with their OS error. Matching entries are loaded before any
+    /// deletion occurs. Loading and filtering use up to `worker_count` threads;
+    /// deletion remains sequential.
+    /// @throws Repository_Error If `worker_count` is zero.
+    /// @throws std::system_error If a worker thread cannot be started.
+    /// @throws std::bad_variant_access If an Any comparison has neither
+    /// a numeric nor a string value.
+    /// @throws std::runtime_error If advancing directory iteration, inspecting
+    /// a directory entry, or reading an entry fails, or if an entry's path
+    /// or modification time cannot be converted during loading or matching.
+    Remove_Result remove(const mado::query::Ast_Node *filter, size_t worker_count) const;
 
     /// Removes each matching entry directory recursively when `should_remove`
     /// returns true. The callback is called once for each matching entry before
@@ -103,6 +138,26 @@ class Repository {
     Remove_Result remove(
         const mado::query::Ast_Node *filter,
         const std::function<bool(const mado::entry::Entry &)> &should_remove) const;
+
+    /// Removes each matching entry directory recursively when `should_remove`
+    /// returns true. The callback is called once for each matching entry before
+    /// deletion; entries declined by the callback are omitted from the result.
+    /// Successful removals are listed in `removed`; per-entry deletion failures
+    /// are listed in `failed` with their OS error. Matching entries are loaded
+    /// before any deletion occurs. Loading and filtering use up to
+    /// `worker_count` threads; callbacks and deletion remain sequential.
+    /// @throws Repository_Error If `worker_count` is zero.
+    /// @throws std::system_error If a worker thread cannot be started.
+    /// @throws Any exception thrown by `should_remove`.
+    /// @throws std::bad_variant_access If an Any comparison has neither
+    /// a numeric nor a string value.
+    /// @throws std::runtime_error If advancing directory iteration, inspecting
+    /// a directory entry, or reading an entry fails, or if an entry's path
+    /// or modification time cannot be converted during loading or matching.
+    Remove_Result remove(
+        const mado::query::Ast_Node *filter,
+        const std::function<bool(const mado::entry::Entry &)> &should_remove,
+        size_t worker_count) const;
 
     /// Creates and returns an entry with a directory name based on the current
     /// UTC time in YYYYMMDD-HHMMSS, optionally followed by `suffix`. Uses the

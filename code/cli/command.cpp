@@ -12,17 +12,42 @@
 #include "flag_context.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace cli {
 
 namespace {
+
+const std::string WORKER_COUNT_DESCRIPTION = "Number of loading threads (default: " +
+    std::to_string(mado::repository::DEFAULT_WORKER_COUNT) + ")";
+
+void add_worker_count_flag(Flag_Context &flags, char **value) {
+    flags.add_string(value, {"j", "jobs", "-jobs"}, nullptr, WORKER_COUNT_DESCRIPTION.c_str());
+}
+
+bool parse_worker_count(const char *value, size_t &worker_count) {
+    worker_count = mado::repository::DEFAULT_WORKER_COUNT;
+    if (!value)
+        return true;
+
+    const std::string_view text(value);
+    const auto result = std::from_chars(text.data(), text.data() + text.size(), worker_count);
+    if (result.ec != std::errc{} || result.ptr != text.data() + text.size() ||
+        worker_count < mado::repository::DEFAULT_WORKER_COUNT) {
+        fprintf(stderr, "Invalid job count: %s; expected an integer >= %zu\n",
+                value, mado::repository::DEFAULT_WORKER_COUNT);
+        return false;
+    }
+    return true;
+}
 
 class Help_Command : public Command {
   public:
@@ -79,7 +104,7 @@ class Ls_Command : public Command {
     Ls_Command() {
         name = "ls";
         aliases = {"list", "show", "search", "find", "view"};
-        signature = "[-format <default|path|jsonl>] [-sort <[+|-]field,...>] [-hide-<field> ...] [-only-hidden] [QUERY]";
+        signature = "[-j <threads>] [-format <default|path|jsonl>] [-sort <[+|-]field,...>] [-hide-<field> ...] [-only-hidden] [QUERY]";
         description = "List entries";
     }
 
@@ -89,6 +114,8 @@ class Ls_Command : public Command {
         Flag_Context c(name.c_str());
 
         // Declare flags
+        char *jobs = nullptr;
+        add_worker_count_flag(c, &jobs);
         char *format_name = nullptr;
         c.add_string(&format_name, {"format", "f", "-format"}, "default", "Output format");
         char *sort_spec = nullptr;
@@ -132,6 +159,10 @@ class Ls_Command : public Command {
             return false;
         }
 
+        size_t worker_count;
+        if (!parse_worker_count(jobs, worker_count))
+            return false;
+
         const std::string query = (argc == 0) ? "" : argv[0];
 
         auto fmt_opt = parse_entry_info_format(format_name);
@@ -173,7 +204,7 @@ class Ls_Command : public Command {
         }
 
         // Empty query = all entries
-        auto entries = repo->find(ast.get(), sort_uses_field(sort_criteria, Sort_Field::Body));
+        auto entries = repo->find(ast.get(), sort_uses_field(sort_criteria, Sort_Field::Body), worker_count);
 
         sort_entries(entries, sort_criteria);
 
@@ -195,7 +226,7 @@ class Rm_Command : public Command {
     Rm_Command() {
         name = "rm";
         aliases = {"remove", "delete", "clear", "trash"};
-        signature = "[-interactive] [-format <default|path|jsonl>] <QUERY>";
+        signature = "[-j <threads>] [-interactive] [-format <default|path|jsonl>] <QUERY>";
         description = "Remove entries";
     }
 
@@ -205,6 +236,8 @@ class Rm_Command : public Command {
         Flag_Context c(name.c_str());
 
         // Declare flags
+        char *jobs = nullptr;
+        add_worker_count_flag(c, &jobs);
         bool interactive = false;
         c.add_bool(&interactive, {"interactive", "-interactive"},
                    "Ask before removing each entry");
@@ -237,6 +270,10 @@ class Rm_Command : public Command {
             fprintf(stderr, "QUERY must be a single argument\n");
             return false;
         }
+
+        size_t worker_count;
+        if (!parse_worker_count(jobs, worker_count))
+            return false;
 
         const std::string query = argv[0];
 
@@ -285,7 +322,7 @@ class Rm_Command : public Command {
 
             return response == confirmation_yes ||
                    response == confirmation_yes_upper;
-        });
+        }, worker_count);
 
         if (interactive) {
             std::cerr << "Removed entries:\n";
@@ -425,13 +462,15 @@ class Info_Command : public Command {
     Info_Command() {
         name = "info";
         aliases = {"repo", "about", "summary", "stat"};
-        signature = "[-format <default|jsonl>] [-only-dir]";
+        signature = "[-j <threads>] [-format <default|jsonl>] [-only-dir]";
         description = "Show repository information";
     }
 
     bool run(const std::string &program_name,
              int argc, char **argv) const override {
         Flag_Context c(name.c_str());
+        char *jobs = nullptr;
+        add_worker_count_flag(c, &jobs);
         char *format_name = nullptr;
         bool dir_only = false;
         c.add_string(&format_name, {"format", "f", "-format"}, "default", "Output format");
@@ -440,6 +479,10 @@ class Info_Command : public Command {
             print_command_usage(*this, program_name);
             return false;
         }
+
+        size_t worker_count;
+        if (!parse_worker_count(jobs, worker_count))
+            return false;
 
         const auto format = parse_entry_info_format(format_name);
         if (!format || *format == Entry_Info_Format::Path) {
@@ -464,7 +507,7 @@ class Info_Command : public Command {
             return true;
         }
 
-        const auto entries = repo->find(nullptr);
+        const auto entries = repo->find(nullptr, false, worker_count);
         std::map<std::string, size_t> statuses;
         std::map<std::string, size_t> tags;
         std::map<uint16_t, size_t> priorities;

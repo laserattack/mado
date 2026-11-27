@@ -70,6 +70,17 @@ Commands find the nearest `MADO/` directory in the current directory or its ance
 
 Run `mado help <command>` for details.
 
+`ls`, `rm`, and `info` accept `-j N` (also `-jobs N` or `--jobs N`) to load
+and filter entries using up to N threads. The default is 1, which keeps the
+sequential traversal. N must be a positive integer. Output, confirmation prompts,
+and deletion remain sequential; result order is preserved.
+
+```sh
+mado ls -j 4 'status = open'
+mado info --jobs 4
+mado rm -j 4 -interactive 'status = closed'
+```
+
 **Warning:** `rm` deletes entire entry directories. Preview matches with `ls` first. With `-interactive`, each entry is shown in the selected output format; only `y` or `Y` confirms deletion.
 
 ## Queries

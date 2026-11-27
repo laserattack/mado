@@ -6,6 +6,7 @@
 #include <mado/query/parser.hpp>
 #include <mado/repository/repository.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <ctime>
 #include <filesystem>
@@ -14,6 +15,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 
 using namespace mado::query;
 using namespace mado::repository;
@@ -88,6 +90,110 @@ std::unique_ptr<Ast_Node> parse(const std::string &query) {
 }
 
 } // namespace
+
+static void test_find_worker_counts() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    constexpr size_t ENTRY_COUNT = 24;
+    for (size_t index = 0; index < ENTRY_COUNT; ++index) {
+        make_entry(tmp.path(), "20260101-000000 entry-" + std::to_string(index),
+            index % 2 == 0 ? "- NAME: Selected\n\nneedle\n" : "- NAME: Other\n\nhaystack\n");
+    }
+    make_entry(tmp.path(), "invalid", "- NAME: Selected\n\nneedle\n");
+    std::filesystem::create_directory(repo.root() / "20260102-000000");
+    std::ofstream(repo.root() / "20260103-000000") << "regular file";
+
+    bool correct = true;
+    for (const char *query : {"all", "name = Selected", "body ~ needle", "name = Missing"}) {
+        const auto ast = parse(query);
+        for (bool load_body : {false, true}) {
+            const auto sequential = repo.find(ast.get(), load_body);
+            for (size_t workers : {size_t{1}, size_t{4}, ENTRY_COUNT * 2}) {
+                const auto entries = repo.find(ast.get(), load_body, workers);
+                correct &= entries.size() == sequential.size();
+                for (size_t index = 0; index < std::min(entries.size(), sequential.size()); ++index) {
+                    correct &= entries[index].path() == sequential[index].path() &&
+                               entries[index].name() == sequential[index].name() &&
+                               entries[index].body() == sequential[index].body() &&
+                               entries[index].mtime() == sequential[index].mtime();
+                }
+            }
+        }
+    }
+
+    test(correct && repo.find(nullptr, false, 4).size() == ENTRY_COUNT);
+}
+
+static void test_find_parallel_empty_or_missing_repository() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const auto empty = repo.find(nullptr, false, 4);
+    std::filesystem::remove_all(repo.root());
+
+    test(empty.empty() && repo.find(nullptr, false, 4).empty());
+}
+
+static void test_find_parallel_propagates_errors() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    constexpr size_t ENTRY_COUNT = 24;
+    for (size_t index = 0; index < ENTRY_COUNT; ++index)
+        make_entry(tmp.path(), "20260101-000000 entry-" + std::to_string(index), "- NAME: Example\n");
+
+    const Ast_Comparison_Operator_Node ast(Ast_Comparison_Field::Any,
+        Ast_Comparison_Operator::Eq, std::monostate{});
+    bool rejected = false;
+    try {
+        repo.find(&ast, false, 4);
+    } catch (const std::bad_variant_access &) {
+        rejected = true;
+    }
+
+    test(rejected && repo.find(nullptr, false, 4).size() == ENTRY_COUNT);
+}
+
+static void test_zero_worker_count() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    make_entry(tmp.path(), "20260101-000000", "- NAME: Example\n");
+    bool find_rejected = false;
+    bool remove_rejected = false;
+    try {
+        repo.find(nullptr, false, 0);
+    } catch (const Repository_Error &) {
+        find_rejected = true;
+    }
+    try {
+        repo.remove(nullptr, size_t{0});
+    } catch (const Repository_Error &) {
+        remove_rejected = true;
+    }
+
+    test(find_rejected && remove_rejected && repo.find(nullptr).size() == 1);
+}
+
+static void test_remove_parallel_loading() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    constexpr size_t ENTRY_COUNT = 12;
+    for (size_t index = 0; index < ENTRY_COUNT; ++index)
+        make_entry(tmp.path(), "20260101-000000 entry-" + std::to_string(index), "- NAME: Example\n");
+
+    const auto sequential = repo.find(nullptr);
+    const auto caller = std::this_thread::get_id();
+    bool correct = true;
+    size_t visited = 0;
+    const auto result = repo.remove(nullptr, [&](const mado::entry::Entry &entry) {
+        correct &= std::this_thread::get_id() == caller &&
+                   visited < sequential.size() && entry.path() == sequential[visited].path();
+        return visited++ % 2 == 0;
+    }, 4);
+    const auto remaining = repo.remove(nullptr, size_t{4});
+
+    test(correct && visited == ENTRY_COUNT && result.removed.size() == ENTRY_COUNT / 2 &&
+         result.failed.empty() && remaining.removed.size() == ENTRY_COUNT / 2 &&
+         remaining.failed.empty() && repo.find(nullptr).empty());
+}
 
 static void test_find_body() {
     Temp_Dir tmp;
@@ -1317,6 +1423,11 @@ static void test_create_rejects_nul_template_name() {
 
 int main() {
     std::vector<Test_Case> tests = {
+        {"Find worker counts", "preserve filtering, order, and bodies across worker counts", test_find_worker_counts},
+        {"Parallel find empty", "handle empty and removed repositories", test_find_parallel_empty_or_missing_repository},
+        {"Parallel find errors", "propagate errors and join workers", test_find_parallel_propagates_errors},
+        {"Zero workers", "reject zero without loading or deleting entries", test_zero_worker_count},
+        {"Parallel remove loading", "keep confirmation and deletion sequential", test_remove_parallel_loading},
         {"Create collision", "preserve existing entries on timestamp collision", test_create_timestamp_collision},
         {"Create replaced repository", "report OS failure without changing the replacement file", test_create_after_repository_replaced_with_file},
         {"Create removed repository", "report missing parent without leaving artifacts", test_create_after_repository_removed},
