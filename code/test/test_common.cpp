@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <utility>
 
@@ -170,8 +171,94 @@ static void test_timestamp_validation() {
     test(correct);
 }
 
+static void test_glob_iterative_equivalence() {
+    bool correct = true;
+    std::vector<std::string> patterns{""};
+    std::vector<std::string> texts{""};
+    for (size_t length = 0, begin = 0, end = 1; length < 5; ++length) {
+        for (size_t i = begin; i < end; ++i)
+            for (char byte : std::string("ab?*"))
+                patterns.push_back(patterns[i] + byte);
+        begin = end;
+        end = patterns.size();
+    }
+    for (size_t length = 0, begin = 0, end = 1; length < 6; ++length) {
+        for (size_t i = begin; i < end; ++i)
+            for (char byte : std::string("ab"))
+                texts.push_back(texts[i] + byte);
+        begin = end;
+        end = texts.size();
+    }
+    for (const auto &pattern : patterns) {
+        Glob glob{};
+        glob_compile(pattern.c_str(), &glob);
+        const std::unique_ptr<Glob_Cmd, decltype(&std::free)> storage(glob.items, &std::free);
+        const Glob_Pattern compiled(pattern.c_str());
+        for (const auto &text : texts)
+            correct &= compiled.matches(text) == glob_match(text.data(), text.size(), glob.items, glob.count);
+    }
+    test(correct);
+}
+
+static void test_glob_generated_equivalence() {
+    std::mt19937 random(0x6d61646f);
+    const std::vector<std::string> tokens = {"a", "b", "?", "*", "[ab]", "[]", "[a]", R"(\*)", R"(\?)", R"(\[)", R"(\])", R"(\\)", "Я", "я", "[Яя]", "a*"};
+    const std::string alphabet = std::string("ab*?[]\\Яя") + '\0';
+    bool correct = true;
+    for (size_t trial = 0; trial < 20000; ++trial) {
+        std::string pattern;
+        std::string text;
+        const auto pattern_length = random() % 9;
+        const auto text_length = random() % 17;
+        for (size_t i = 0; i < pattern_length; ++i)
+            pattern += tokens[random() % tokens.size()];
+        for (size_t i = 0; i < text_length; ++i)
+            text += alphabet[random() % alphabet.size()];
+
+        Glob glob{};
+        const auto result = glob_compile(pattern.c_str(), &glob);
+        const std::unique_ptr<Glob_Cmd, decltype(&std::free)> storage(glob.items, &std::free);
+        const Glob_Pattern compiled(pattern.c_str());
+        correct &= !result.error && compiled.matches(text) == glob_match(text.data(), text.size(), glob.items, glob.count);
+    }
+    test(correct);
+}
+
+static void test_glob_budget_boundary() {
+    const Glob_Pattern pattern("*");
+    std::string text(9999999, 'a');
+    const bool accepted = pattern.matches(text) == true;
+    text += 'a';
+    bool exhausted = false;
+    try {
+        pattern.matches(text);
+    } catch (const Match_Error &) {
+        exhausted = true;
+    }
+    test(accepted && exhausted);
+}
+
+static void test_glob_resource_limits() {
+    const std::string large(1000000, 'a');
+    const Glob_Pattern literal(large.c_str());
+    const Glob_Pattern stars(std::string(100000, '*').c_str());
+    const Glob_Pattern expensive(("*" + std::string(10000, 'a') + "b").c_str());
+    bool exhausted = false;
+    try {
+        expensive.matches(large);
+    } catch (const Match_Error &error) {
+        exhausted = std::string(error.what()) == "Glob matching exceeds 10000000 steps";
+    }
+    test(literal.matches(large) == true && literal.matches(large + "b") == false &&
+         stars.matches(large) == true && stars.matches("") == true && exhausted);
+}
+
 int main() {
     const std::vector<Test_Case> tests = {
+        {"Generated glob equivalence", "20000 reproducible patterns with classes, escapes and arbitrary bytes", test_glob_generated_equivalence},
+        {"Glob equivalence", "exhaustive small patterns against the original matcher", test_glob_iterative_equivalence},
+        {"Glob budget boundary", "accept exact budget and reject the next step", test_glob_budget_boundary},
+        {"Glob resource limits", "huge patterns and bounded pathological matching", test_glob_resource_limits},
         {"Fuzzy matching boundaries", "empty patterns, case, order and word boundaries", test_fuzzy_matching_boundaries},
         {"Thread group failed start", "keep existing threads joinable after callable construction fails", test_thread_group_failed_start},
         {"Thread group", "join explicitly, repeatedly, and on destruction", test_thread_group_joins},

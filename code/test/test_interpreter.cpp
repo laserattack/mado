@@ -1,5 +1,6 @@
 #include "test_utils.hpp"
 
+#include <mado/common/fuzzy_match.hpp>
 #include <mado/entry/entry.hpp>
 #include <mado/interpreter/interpreter.hpp>
 #include <mado/query/lexer.hpp>
@@ -7,6 +8,7 @@
 
 #include <array>
 #include <cstdio>
+#include <random>
 
 using namespace mado::entry;
 using namespace mado::interpreter;
@@ -805,8 +807,97 @@ static void test_any_missing_value_throws() {
 
 // entry point
 
+static void test_fuzzy_subsequence_equivalence() {
+    bool correct = true;
+    for (const std::string &value : std::vector<std::string>{"", "a", "ab", "ba", "aaaaab", "a_b_a", std::string("a\0b", 3)}) {
+        Entry entry;
+        entry.set_body(value);
+        for (const std::string &pattern : std::vector<std::string>{"", "a", "b", "ab", "ba", "aaa", "aaaaaac", std::string("\0b", 2)}) {
+            const bool expected = mado::common::fuzzy_match(pattern, value, false).has_value();
+            const auto positive = ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Fuzzy, pattern);
+            const auto negative = ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Nfuzzy, pattern);
+            correct &= matches(entry, positive.get()) == expected && matches(entry, negative.get()) != expected;
+        }
+    }
+    test(correct);
+}
+
+static void test_fuzzy_exhaustive_equivalence() {
+    bool correct = true;
+    for (size_t value_bits = 1; value_bits < 128; ++value_bits) {
+        std::string value;
+        for (size_t bits = value_bits; bits > 1; bits >>= 1)
+            value += (bits & 1) ? 'a' : 'b';
+        Entry entry;
+        entry.set_body(value);
+        for (size_t pattern_bits = 1; pattern_bits < 64; ++pattern_bits) {
+            std::string pattern;
+            for (size_t bits = pattern_bits; bits > 1; bits >>= 1)
+                pattern += (bits & 1) ? 'a' : 'b';
+            const bool expected = mado::common::fuzzy_match(pattern, value, false).has_value();
+            const auto positive = ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Fuzzy, pattern);
+            const auto negative = ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Nfuzzy, pattern);
+            correct &= matches(entry, positive.get()) == expected && matches(entry, negative.get()) != expected;
+        }
+    }
+    test(correct);
+}
+
+static void test_fuzzy_generated_equivalence() {
+    std::mt19937 random(0x66757a7a);
+    const std::string alphabet = std::string("aaaabb_ABЯя") + '\0';
+    bool correct = true;
+    for (size_t trial = 0; trial < 20000; ++trial) {
+        std::string pattern;
+        std::string value;
+        const auto pattern_length = random() % 9;
+        const auto value_length = random() % 17;
+        for (size_t i = 0; i < pattern_length; ++i)
+            pattern += alphabet[random() % alphabet.size()];
+        for (size_t i = 0; i < value_length; ++i)
+            value += alphabet[random() % alphabet.size()];
+
+        Entry entry;
+        entry.set_body(value);
+        const bool expected = mado::common::fuzzy_match(mado::common::utf8_tolower(pattern),
+                                                       mado::common::utf8_tolower(value), false).has_value();
+        const auto positive = ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Fuzzy, pattern);
+        const auto negative = ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Nfuzzy, pattern);
+        correct &= matches(entry, positive.get()) == expected && matches(entry, negative.get()) != expected;
+    }
+    test(correct);
+}
+
+static void test_large_matching_queries() {
+    Entry entry;
+    const std::string large(1000000, 'a');
+    entry.set_body(large);
+    bool correct = true;
+    for (const std::string op : {"~~", "!~~", "%~", "!%~"}) {
+        const bool positive = op.front() != '!';
+        correct &= matches(entry, parse("body " + op + " '" + large + "'").get()) == positive;
+        correct &= matches(entry, parse("body " + op + " '" + large + "b'").get()) != positive;
+    }
+    correct &= matches(entry, parse("body ~~ '" + std::string(50000, 'a') + "'").get());
+    correct &= !matches(entry, parse("body ~~ '" + std::string(50000, 'a') + "b'").get());
+    for (const std::string op : {"%~", "!%~"}) {
+        bool exhausted = false;
+        try {
+            matches(entry, parse("body " + op + " '*" + std::string(10000, 'a') + "b'").get());
+        } catch (const mado::common::Match_Error &error) {
+            exhausted = std::string(error.what()).find("10000000 steps") != std::string::npos;
+        }
+        correct &= exhausted;
+    }
+    test(correct);
+}
+
 int main() {
     std::vector<Test_Case> tests = {
+        {"Exhaustive fuzzy equivalence", "all short binary-alphabet patterns and texts", test_fuzzy_exhaustive_equivalence},
+        {"Generated fuzzy equivalence", "20000 reproducible comparisons including case and arbitrary bytes", test_fuzzy_generated_equivalence},
+        {"Fuzzy equivalence", "subsequence semantics including empty and embedded null bytes", test_fuzzy_subsequence_equivalence},
+        {"Large matching queries", "million-byte queries and errors for both glob polarities", test_large_matching_queries},
         {"Mismatched values", "manually constructed comparisons reject incompatible variants", test_mismatched_comparison_values},
         {"Missing Any value", "propagate the documented variant error", test_any_missing_value_throws},
         {"All fields and comparison operators", "check lower, equal, and higher operands", test_match_field_operator_matrix},

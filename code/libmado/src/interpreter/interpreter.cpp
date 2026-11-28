@@ -1,6 +1,5 @@
 #include <mado/interpreter/interpreter.hpp>
 
-#include <mado/common/fuzzy_match.hpp>
 #include <mado/common/glob_pattern.hpp>
 #include <mado/common/text_utils.hpp>
 #include <mado/common/time_utils.hpp>
@@ -8,6 +7,18 @@
 namespace mado::interpreter {
 
 namespace {
+
+bool fuzzy_contains(const std::string &pattern, const std::string &value) {
+    size_t matched = 0;
+    for (char byte : value) {
+        if (matched == pattern.size())
+            return true;
+        if (byte == pattern[matched])
+            ++matched;
+    }
+
+    return matched == pattern.size();
+}
 
 bool check_string(const std::string &value,
                   const std::string &pattern,
@@ -38,9 +49,9 @@ bool check_string(const std::string &value,
         return !value_lower.ends_with(pattern_lower);
 
     case mado::query::Ast_Comparison_Operator::Fuzzy: // ~~
-        return mado::common::fuzzy_match(pattern_lower, value_lower, false).has_value();
+        return fuzzy_contains(pattern_lower, value_lower);
     case mado::query::Ast_Comparison_Operator::Nfuzzy: // !~~
-        return !mado::common::fuzzy_match(pattern_lower, value_lower, false).has_value();
+        return !fuzzy_contains(pattern_lower, value_lower);
 
     case mado::query::Ast_Comparison_Operator::Gt: // >
         return value_lower > pattern_lower;

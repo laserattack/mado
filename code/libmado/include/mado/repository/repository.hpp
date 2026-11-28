@@ -9,6 +9,7 @@
 #include <system_error>
 #include <vector>
 
+#include <mado/common/glob_pattern.hpp>
 #include <mado/entry/entry.hpp>
 #include <mado/query/ast.hpp>
 
@@ -72,6 +73,7 @@ class Repository {
     /// comparison, including nested comparisons; otherwise body() is empty.
     /// Invalid entries are skipped.
     /// Returns an empty result if the repository cannot be opened for iteration.
+    /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
     /// @throws std::runtime_error If advancing directory iteration, inspecting
@@ -91,6 +93,7 @@ class Repository {
     /// Returns an empty result if the repository cannot be opened for iteration.
     /// @throws Repository_Error If `worker_count` is zero.
     /// @throws std::system_error If starting or joining a worker thread fails.
+    /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
     /// @throws std::runtime_error If advancing directory iteration, inspecting
@@ -103,6 +106,7 @@ class Repository {
     /// are listed in `removed`; per-entry deletion failures are listed in
     /// `failed` with their OS error. Matching entries are loaded before any
     /// deletion occurs.
+    /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
     /// @throws std::runtime_error If advancing directory iteration, inspecting
@@ -117,6 +121,7 @@ class Repository {
     /// deletion remains sequential.
     /// @throws Repository_Error If `worker_count` is zero.
     /// @throws std::system_error If starting or joining a worker thread fails.
+    /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
     /// @throws std::runtime_error If advancing directory iteration, inspecting
@@ -131,6 +136,7 @@ class Repository {
     /// are listed in `failed` with their OS error. Matching entries are loaded
     /// before any deletion occurs.
     /// @throws Any exception thrown by `should_remove`.
+    /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
     /// @throws std::runtime_error If advancing directory iteration, inspecting
@@ -150,6 +156,7 @@ class Repository {
     /// @throws Repository_Error If `worker_count` is zero.
     /// @throws std::system_error If starting or joining a worker thread fails.
     /// @throws Any exception thrown by `should_remove`.
+    /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
     /// @throws std::runtime_error If advancing directory iteration, inspecting
@@ -185,6 +192,7 @@ class Repository {
     /// Returns without calling `action` if the repository cannot be opened
     /// for iteration.
     /// @throws std::bad_function_call If `action` is empty and an entry matches.
+    /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
     /// @throws std::runtime_error If advancing directory iteration, inspecting

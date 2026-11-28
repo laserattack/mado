@@ -34,7 +34,8 @@ class Parser {
 
     /// Parses the token stream into an AST. On a Parse_Error after partial
     /// parsing, `partial_ast()` exposes the successfully parsed prefix.
-    /// @throws Parse_Error If the query is empty or syntactically invalid.
+    /// @throws Parse_Error If the query is empty, syntactically invalid, or exceeds
+    /// 64 nested parentheses/not operators, AST depth 128, or 4096 AST nodes.
     /// @throws std::invalid_argument If a Number token used in a comparison
     /// contains no convertible integer.
     /// @throws std::out_of_range If a Number token used in a comparison
@@ -46,6 +47,10 @@ class Parser {
     const Ast_Node *partial_ast() const { return partial_ast_.get(); }
 
   private:
+    size_t nesting_{0};
+    size_t node_count_{0};
+    std::unique_ptr<Ast_Node> check_node(std::unique_ptr<Ast_Node> node);
+
     std::unique_ptr<Ast_Node> partial_ast_;
     std::vector<Token> tokens_; // Tokens from lexer
     size_t current_{0};         // Index of the current token in tokens_

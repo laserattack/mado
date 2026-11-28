@@ -143,6 +143,29 @@
 - Use exactly one `test()` call per test function. Combine multiple
   conditions in that call with `&&`.
 
+# Differential testing
+
+- For internal changes intended to preserve existing behavior, including
+  performance optimizations, refactoring, and algorithm replacements, verify
+  correctness with differential testing against the pre-change implementation.
+  Ordinary tests and performance measurements do not replace this comparison.
+- Preserve the old implementation or executable before editing. Run old and
+  new versions on identical, reproducible inputs and compare observable
+  behavior: return values, matching and query results, stdout, stderr, exit
+  status, exceptions, and filesystem effects, as applicable.
+- Cover normal use, boundary cases, invalid inputs, and adversarial inputs.
+  For matching or parsing changes, include exhaustive small cases and
+  reproducible generated cases; use differential fuzzing where applicable.
+  Require equivalence for behavior intended to remain unchanged, and
+  investigate every unexplained difference before finishing.
+- Bound reference input sizes and use process timeouts when the old version
+  can hang, crash, or overflow the stack. Test large and pathological inputs
+  separately against the new version with explicit expected results or
+  errors and a timeout; do not treat an old-version timeout as equivalence.
+- For changes that intentionally alter some behavior, document the expected
+  differences and still compare the behavior intended to remain unchanged.
+  Report the reference revision, comparison scope, outcome, and limitations.
+
 # Sanitizers and fuzzing
 
 - Run `python3 scripts/check-safety.py --mode sanitizers` after changes to

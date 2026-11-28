@@ -50,6 +50,25 @@ class Cli_Tests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         return path
 
+    def test_query_resource_limits(self):
+        nested = "(" * 12000 + "untagged" + ")" * 12000
+        result = self.run_mado("debug-ast", nested)
+        self.test(result.returncode == 1 and "Query nesting exceeds 64" in result.stderr)
+
+    def test_matching_resource_limits(self):
+        self.entry("20260101-000000", "- NAME: Large\n\n" + "a" * 1000000)
+        checks = []
+        for jobs in ("1", "4"):
+            for op in ("%~", "!%~"):
+                result = self.run_mado("ls", "-j", jobs, "body " + op + " '*" + "a" * 10000 + "b'")
+                checks.append(self.check_error(result, "Glob matching exceeds 10000000 steps"))
+        # Keep CLI arguments below the Windows command-line limit; libmado
+        # tests exercise million-byte query literals directly.
+        for op, matched in (("~~", True), ("!~~", False), ("%~", False), ("!%~", True)):
+            result = self.run_mado("ls", "-format", "path", "body " + op + " '" + "a" * 10000 + "'")
+            checks.append(result.returncode == 0 and result.stderr == "" and bool(result.stdout) == matched)
+        self.test(all(checks))
+
     def test_jobs_parallel_sort(self):
         for index in range(9001):
             self.entry(f"20260101-000000 entry-{index}",

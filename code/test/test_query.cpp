@@ -2080,6 +2080,64 @@ static void test_parser_partial_ast_nested_comparison() {
     test(rejected && same_ast(parser.partial_ast(), expected.get()));
 }
 
+static void test_query_resource_limits() {
+    bool correct = true;
+    const auto accepts = [](const std::string &query) {
+        Parser parser(Lexer(query).tokenize());
+        return parser.parse() != nullptr;
+    };
+    const auto rejects = [](const std::string &query, const std::string &message) {
+        Parser parser(Lexer(query).tokenize());
+        try {
+            parser.parse();
+        } catch (const Parse_Error &error) {
+            return std::string(error.what()).find(message) != std::string::npos &&
+                   error.format(query).find(message) != std::string::npos;
+        }
+        return false;
+    };
+
+    correct &= accepts(std::string(64, '(') + "all" + std::string(64, ')'));
+    correct &= rejects(std::string(12000, '(') + "untagged" + std::string(12000, ')'), "nesting exceeds 64");
+    std::string negations;
+    for (size_t i = 0; i < 64; ++i)
+        negations += "not ";
+    correct &= accepts(negations + "all") && rejects(negations + "(all)", "nesting exceeds 64");
+    correct &= rejects(negations + "not all", "nesting exceeds 64");
+
+    for (const std::string op : {" and ", " or ", " xor "}) {
+        std::string chain = "all";
+        for (size_t i = 1; i < 128; ++i)
+            chain += op + "all";
+        correct &= accepts(chain) && rejects(chain + op + "all", "AST depth exceeds 128");
+    }
+    std::string huge_chain = "all";
+    std::string huge_list = "tag in (a";
+    std::string huge_not;
+    for (size_t i = 0; i < 12000; ++i) {
+        huge_chain += " and all";
+        huge_list += ",a";
+        huge_not += "not ";
+    }
+    correct &= rejects(huge_chain, "AST depth exceeds 128") &&
+               rejects(huge_list + ")", "AST depth exceeds 128") &&
+               rejects(huge_not + "all", "nesting exceeds 64");
+
+    std::string list = "tag in (a";
+    for (size_t i = 1; i < 128; ++i)
+        list += ",a";
+    correct &= accepts(list + ")") && rejects(list + ",a)", "AST depth exceeds 128");
+
+    std::string balanced = "all";
+    for (size_t i = 0; i < 11; ++i)
+        balanced = "(" + balanced + " and " + balanced + ")";
+    correct &= accepts(balanced); // 4095 nodes.
+    correct &= accepts("not (" + balanced + ")"); // 4096 nodes.
+    correct &= rejects("all and (" + balanced + ")", "AST node count exceeds 4096");
+    correct &= accepts("name = '" + std::string(1000000, 'a') + "'");
+    test(correct);
+}
+
 int main(int argc, char **argv) {
 
     if (argc >= 2 && std::string(argv[1]) == "-query") {
@@ -2106,6 +2164,7 @@ int main(int argc, char **argv) {
     }
 
     std::vector<Test_Case> tests = {
+        {"Resource limits", "nesting, AST depth/count and unrestricted literal size", test_query_resource_limits},
         {"Unicode unterminated quotes", "retain Unicode error value and byte span", test_parser_unicode_unterminated_quotes},
         {"parser_unicode_string_fields", "Unicode edge cases", test_parser_unicode_string_fields},
         {"parser_unicode_collections", "Unicode edge cases", test_parser_unicode_collections},

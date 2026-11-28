@@ -9,6 +9,34 @@ namespace mado::query {
 
 namespace {
 
+constexpr size_t MAX_QUERY_NESTING = 64;
+constexpr size_t MAX_AST_DEPTH = 128;
+constexpr size_t MAX_AST_NODES = 4096;
+
+struct Nesting_Guard {
+    size_t &nesting;
+
+    Nesting_Guard(size_t &value, const Token &token) : nesting(value) {
+        if (nesting == MAX_QUERY_NESTING)
+            throw Parse_Error("Query nesting exceeds " + std::to_string(MAX_QUERY_NESTING), token);
+        ++nesting;
+    }
+
+    ~Nesting_Guard() { --nesting; }
+};
+
+size_t tree_depth(const Ast_Node *node) {
+    if (!node)
+        return 0;
+    if (node->type == Ast_Node_Type::Binary_Operator) {
+        const auto *binary = static_cast<const Ast_Binary_Operator_Node *>(node);
+        return 1 + std::max(tree_depth(binary->left.get()), tree_depth(binary->right.get()));
+    }
+    if (node->type == Ast_Node_Type::Unary_Operator)
+        return 1 + tree_depth(static_cast<const Ast_Unary_Operator_Node *>(node)->expr.get());
+    return 1;
+}
+
 std::string comparison_field_name(Ast_Comparison_Field field) {
     return mado::common::utf8_tolower(comparison_field_to_string(field));
 }
@@ -101,6 +129,14 @@ std::string Parse_Error::format(const std::string &query) const {
            padding + " | " + message + "\n";
 }
 
+std::unique_ptr<Ast_Node> Parser::check_node(std::unique_ptr<Ast_Node> node) {
+    if (++node_count_ > MAX_AST_NODES)
+        throw Parse_Error("AST node count exceeds " + std::to_string(MAX_AST_NODES), get_it());
+    if (tree_depth(node.get()) > MAX_AST_DEPTH)
+        throw Parse_Error("AST depth exceeds " + std::to_string(MAX_AST_DEPTH), get_it());
+    return node;
+}
+
 bool Parser::is_at_end() const {
     return get_it().type == Token_Type::End;
 }
@@ -166,6 +202,7 @@ std::string Parser::value_type_desc(Ast_Comparison_Field field) const {
 
 std::unique_ptr<Ast_Node> Parser::parse() {
     partial_ast_.reset();
+    node_count_ = 0;
     if (is_at_end()) {
         throw Parse_Error("Empty query", get_it());
     }
@@ -195,12 +232,12 @@ std::unique_ptr<Ast_Node> Parser::parse_or() {
         try {
             right = parse_xor();
         } catch (const Parse_Error &) {
-            partial_ast_ = ast_make_binary(Ast_Binary_Operator::Or,
-                                           std::move(left), std::move(partial_ast_));
+            partial_ast_ = check_node(ast_make_binary(Ast_Binary_Operator::Or,
+                                                     std::move(left), std::move(partial_ast_)));
             throw;
         }
-        left = ast_make_binary(Ast_Binary_Operator::Or,
-                               std::move(left), std::move(right));
+        left = check_node(ast_make_binary(Ast_Binary_Operator::Or,
+                                          std::move(left), std::move(right)));
     }
 
     return left;
@@ -216,12 +253,12 @@ std::unique_ptr<Ast_Node> Parser::parse_xor() {
         try {
             right = parse_and();
         } catch (const Parse_Error &) {
-            partial_ast_ = ast_make_binary(Ast_Binary_Operator::Xor,
-                                           std::move(left), std::move(partial_ast_));
+            partial_ast_ = check_node(ast_make_binary(Ast_Binary_Operator::Xor,
+                                                     std::move(left), std::move(partial_ast_)));
             throw;
         }
-        left = ast_make_binary(Ast_Binary_Operator::Xor,
-                               std::move(left), std::move(right));
+        left = check_node(ast_make_binary(Ast_Binary_Operator::Xor,
+                                          std::move(left), std::move(right)));
     }
 
     return left;
@@ -237,12 +274,12 @@ std::unique_ptr<Ast_Node> Parser::parse_and() {
         try {
             right = parse_not();
         } catch (const Parse_Error &) {
-            partial_ast_ = ast_make_binary(Ast_Binary_Operator::And,
-                                           std::move(left), std::move(partial_ast_));
+            partial_ast_ = check_node(ast_make_binary(Ast_Binary_Operator::And,
+                                                     std::move(left), std::move(partial_ast_)));
             throw;
         }
-        left = ast_make_binary(Ast_Binary_Operator::And,
-                               std::move(left), std::move(right));
+        left = check_node(ast_make_binary(Ast_Binary_Operator::And,
+                                          std::move(left), std::move(right)));
     }
 
     return left;
@@ -251,15 +288,16 @@ std::unique_ptr<Ast_Node> Parser::parse_and() {
 // not expr
 std::unique_ptr<Ast_Node> Parser::parse_not() {
     if (get_it().type == Token_Type::Not) {
+        const Nesting_Guard guard(nesting_, get_it());
         eat_it();
         std::unique_ptr<Ast_Node> expr;
         try {
             expr = parse_not();
         } catch (const Parse_Error &) {
-            partial_ast_ = ast_make_unary(Ast_Unary_Operator::Not, std::move(partial_ast_));
+            partial_ast_ = check_node(ast_make_unary(Ast_Unary_Operator::Not, std::move(partial_ast_)));
             throw;
         }
-        return ast_make_unary(Ast_Unary_Operator::Not, std::move(expr));
+        return check_node(ast_make_unary(Ast_Unary_Operator::Not, std::move(expr)));
     }
 
     return parse_primary();
@@ -268,6 +306,7 @@ std::unique_ptr<Ast_Node> Parser::parse_not() {
 std::unique_ptr<Ast_Node> Parser::parse_primary() {
     // (expr)
     if (get_it().type == Token_Type::Lparen) { // (
+        const Nesting_Guard guard(nesting_, get_it());
         eat_it();
         auto expr = parse_expression();
 
@@ -305,17 +344,17 @@ std::unique_ptr<Ast_Node> Parser::parse_field_and_special() {
 
     // expr: special_expr
     case Token_Type::All:
-        return ast_make_special(Ast_Node_Type::All);
+        return check_node(ast_make_special(Ast_Node_Type::All));
     case Token_Type::Untagged:
-        return ast_make_special(Ast_Node_Type::Untagged);
+        return check_node(ast_make_special(Ast_Node_Type::Untagged));
     case Token_Type::Unstatused:
-        return ast_make_special(Ast_Node_Type::Unstatused);
+        return check_node(ast_make_special(Ast_Node_Type::Unstatused));
     case Token_Type::Unnamed:
-        return ast_make_special(Ast_Node_Type::Unnamed);
+        return check_node(ast_make_special(Ast_Node_Type::Unnamed));
     case Token_Type::Unprioritized:
-        return ast_make_special(Ast_Node_Type::Unprioritized);
+        return check_node(ast_make_special(Ast_Node_Type::Unprioritized));
     case Token_Type::Undeadlined:
-        return ast_make_special(Ast_Node_Type::Undeadlined);
+        return check_node(ast_make_special(Ast_Node_Type::Undeadlined));
 
     // expr: field comp_op value
     // expr: field comp_op anyof(v,v,v,...)
@@ -405,7 +444,7 @@ std::unique_ptr<Ast_Node> Parser::parse_comparison(Ast_Comparison_Field field) {
     // expr: field comp_op value
     auto tok = get_it();
     if (!value_matches_field(field, tok)) {
-        partial_ast_ = ast_make_comparison(field, op, std::monostate{});
+        partial_ast_ = check_node(ast_make_comparison(field, op, std::monostate{}));
         throw Parse_Error("Expected " + value_type_desc(field) +
                               ", anyof(...), or allof(...) after '" + operator_token.value +
                               "'" + context + unexpected_input(tok),
@@ -455,7 +494,7 @@ std::unique_ptr<Ast_Node> Parser::parse_range(Ast_Comparison_Field field) {
     auto rbr = eat_it(); // ]
     if (rbr.type != Token_Type::Rbracket) {
         if (low && high)
-            partial_ast_ = ast_make_binary(Ast_Binary_Operator::And, std::move(low), std::move(high));
+            partial_ast_ = check_node(ast_make_binary(Ast_Binary_Operator::And, std::move(low), std::move(high)));
         else
             partial_ast_ = low ? std::move(low) : std::move(high);
         throw Parse_Error("Expected ']' after the upper bound" + context + unexpected_input(rbr), rbr);
@@ -468,7 +507,7 @@ std::unique_ptr<Ast_Node> Parser::parse_range(Ast_Comparison_Field field) {
     }
 
     if (low && high) {
-        return ast_make_binary(Ast_Binary_Operator::And, std::move(low), std::move(high));
+        return check_node(ast_make_binary(Ast_Binary_Operator::And, std::move(low), std::move(high)));
     }
     return low ? std::move(low) : std::move(high);
 }
@@ -504,7 +543,7 @@ std::unique_ptr<Ast_Node> Parser::parse_list(
         auto cmp = parse_value(field, op);
 
         result = result
-                     ? ast_make_binary(combine, std::move(result), std::move(cmp))
+                     ? check_node(ast_make_binary(combine, std::move(result), std::move(cmp)))
                      : std::move(cmp);
 
         auto next = eat_it(); // , or )
@@ -531,25 +570,25 @@ std::unique_ptr<Ast_Node> Parser::parse_value(
     switch (field) {
     case Ast_Comparison_Field::Priority:
         // Lexer guarantees 1-3 digit positive numbers, so stoi can't overflow
-        return ast_make_comparison(field, op, static_cast<uint16_t>(std::stoi(val.value)));
+        return check_node(ast_make_comparison(field, op, static_cast<uint16_t>(std::stoi(val.value))));
 
     case Ast_Comparison_Field::Tag:
     case Ast_Comparison_Field::Status:
     case Ast_Comparison_Field::Path:
     case Ast_Comparison_Field::Body:
     case Ast_Comparison_Field::Name:
-        return ast_make_comparison(field, op, val.value);
+        return check_node(ast_make_comparison(field, op, val.value));
 
     case Ast_Comparison_Field::Time:
     case Ast_Comparison_Field::Deadline:
     case Ast_Comparison_Field::Mtime:
-        return ast_make_comparison(field, op, val.value);
+        return check_node(ast_make_comparison(field, op, val.value));
 
     case Ast_Comparison_Field::Any:
         if (val.type == Token_Type::Number) {
-            return ast_make_comparison(field, op, static_cast<uint16_t>(std::stoi(val.value)));
+            return check_node(ast_make_comparison(field, op, static_cast<uint16_t>(std::stoi(val.value))));
         }
-        return ast_make_comparison(field, op, val.value);
+        return check_node(ast_make_comparison(field, op, val.value));
     }
 
     // unreachable
