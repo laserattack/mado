@@ -111,11 +111,55 @@ void write_default_template(const std::filesystem::path &path, const std::string
         if (in && std::string(std::istreambuf_iterator<char>(in), {}) == content)
             return;
     }
-    std::ofstream out(path, std::ios::binary);
-    out << content;
-    out.close();
-    if (!out)
-        throw std::runtime_error("Cannot write template " + path.string());
+    // Reserve a unique sibling directory, as for the mtime index, so
+    // concurrent writers never share a temporary file.
+    constexpr std::string_view TEMP_PREFIX = ".mado-template-";
+    constexpr const char *TEMP_FILE = "template";
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    std::filesystem::path temporary_dir;
+    for (uint64_t attempt = 0;; ++attempt) {
+        temporary_dir = path.parent_path() /
+            (std::string(TEMP_PREFIX) + std::to_string(stamp) + "-" + std::to_string(attempt));
+        std::error_code error;
+        const bool created = std::filesystem::create_directory(temporary_dir, error);
+        if (error)
+            throw std::filesystem::filesystem_error("Cannot write template: create temporary directory",
+                                                    path, temporary_dir, error);
+        if (created)
+            break;
+    }
+
+    try {
+        const auto temporary = temporary_dir / TEMP_FILE;
+        std::ofstream out(temporary, std::ios::binary);
+        out << content;
+        out.close();
+        if (!out) {
+            const auto error = std::error_code(errno, std::generic_category());
+            throw std::runtime_error("Cannot write template " + path.string() +
+                                     ": " + error.message());
+        }
+
+#ifdef _WIN32
+        // std::filesystem::rename does not replace existing files on Windows.
+        if (!MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
+            throw std::filesystem::filesystem_error("Cannot write template: replace", temporary,
+                path, std::error_code(GetLastError(), std::system_category()));
+#else
+        std::error_code error;
+        std::filesystem::rename(temporary, path, error);
+        if (error)
+            throw std::filesystem::filesystem_error("Cannot write template: replace", temporary,
+                                                    path, error);
+#endif
+    } catch (...) {
+        std::error_code error;
+        std::filesystem::remove_all(temporary_dir, error);
+        throw;
+    }
+
+    std::error_code error;
+    std::filesystem::remove(temporary_dir, error);
 }
 
 std::chrono::system_clock::time_point

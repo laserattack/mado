@@ -62,6 +62,11 @@ class Repository {
     /// With `force`, creates a repository directly in `where` even if one
     /// exists above. Existing default template files are replaced when their
     /// contents differ from the built-in defaults.
+    /// Each changed default template is written to temporary storage beside
+    /// its destination and replaced after a successful close. A failed write
+    /// or replacement preserves that template; templates are updated separately.
+    /// Replacement replaces a destination symlink itself, leaving its target
+    /// untouched, and uses the new file's permissions rather than the old file's.
     /// @throws Repository_Error If a directory with different casing prevents
     /// creating a directory named exactly MADO/.
     /// @throws std::runtime_error If a filesystem operation fails while

@@ -1443,6 +1443,61 @@ static void test_mtimes_failed_write() {
          std::distance(std::filesystem::directory_iterator(tmp.path()),
                        std::filesystem::directory_iterator{}) == 2);
 }
+
+static bool check_init_template_write_failure(rlim_t maximum) {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const auto destination = repo.root() / "templates" / "note.md";
+    std::ofstream(destination) << "previous index";
+
+    struct File_Size_Limit {
+        rlimit previous{};
+        decltype(std::signal(SIGXFSZ, SIG_IGN)) handler;
+
+        File_Size_Limit() {
+            if (getrlimit(RLIMIT_FSIZE, &previous) != 0)
+                throw std::runtime_error("Cannot read file size limit");
+
+            handler = std::signal(SIGXFSZ, SIG_IGN);
+        }
+
+        ~File_Size_Limit() {
+            setrlimit(RLIMIT_FSIZE, &previous);
+            std::signal(SIGXFSZ, handler);
+        }
+    };
+
+    bool rejected = false;
+    {
+        File_Size_Limit limit;
+        auto restricted = limit.previous;
+        restricted.rlim_cur = maximum;
+        if (setrlimit(RLIMIT_FSIZE, &restricted) != 0)
+            throw std::runtime_error("Cannot restrict file size");
+
+        try {
+            Repository::init(tmp.path(), true);
+        } catch (const std::runtime_error &error) {
+            rejected = std::string(error.what()).starts_with("Cannot write template");
+        }
+    }
+
+    std::ifstream in(destination, std::ios::binary);
+    const std::string contents(std::istreambuf_iterator<char>(in), {});
+    return rejected && contents == "previous index" &&
+         std::distance(std::filesystem::directory_iterator(destination.parent_path()),
+                       std::filesystem::directory_iterator{}) == 2;
+}
+
+static void test_init_failed_template_write() {
+    test(check_init_template_write_failure(0));
+}
+
+static void test_init_partial_template_write() {
+    constexpr rlim_t PARTIAL_FILE_SIZE = 8;
+    test(check_init_template_write_failure(PARTIAL_FILE_SIZE));
+}
+
 #endif
 
 static void test_mtimes_failed_replacement() {
@@ -1465,6 +1520,50 @@ static void test_mtimes_failed_replacement() {
          std::distance(std::filesystem::directory_iterator(tmp.path()),
                        std::filesystem::directory_iterator{}) == 2);
 }
+
+static void test_init_failed_template_replacement() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const auto destination = repo.root() / "templates" / "note.md";
+    std::filesystem::remove(destination);
+    std::filesystem::create_directory(destination);
+    std::ofstream(destination / "previous") << "previous template";
+
+    bool rejected = false;
+    try {
+        Repository::init(tmp.path(), true);
+    } catch (const std::runtime_error &) {
+        rejected = true;
+    }
+
+    std::ifstream in(destination / "previous", std::ios::binary);
+    const std::string contents(std::istreambuf_iterator<char>(in), {});
+    test(rejected && contents == "previous template" &&
+         std::distance(std::filesystem::directory_iterator(destination.parent_path()),
+                       std::filesystem::directory_iterator{}) == 2);
+}
+
+#ifndef _WIN32
+static void test_init_replaces_template_symlink() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const auto destination = repo.root() / "templates" / "note.md";
+    const auto target = tmp.path() / "original";
+    std::ofstream(target) << "previous template";
+    std::filesystem::remove(destination);
+    std::filesystem::create_symlink(target, destination);
+
+    Repository::init(tmp.path(), true);
+    std::ifstream in(target, std::ios::binary);
+    const std::string contents(std::istreambuf_iterator<char>(in), {});
+    std::ifstream note(destination, std::ios::binary);
+    const std::string note_contents(std::istreambuf_iterator<char>(note), {});
+    test(!std::filesystem::is_symlink(destination) && contents == "previous template" &&
+         note_contents == "- NAME:\n- TAGS:\n" &&
+         std::distance(std::filesystem::directory_iterator(destination.parent_path()),
+                       std::filesystem::directory_iterator{}) == 2);
+}
+#endif
 
 static void test_mtimes_io_errors() {
     Temp_Dir tmp;
@@ -1751,11 +1850,15 @@ int main() {
         {"Mtimes atomic replacement", "replace without truncating the previous file", test_mtimes_atomic_replacement},
 #ifndef _WIN32
         {"Mtimes replaces symlink", "preserve the symlink target", test_mtimes_replaces_symlink},
+        {"Init partial template write", "preserve template after partial write", test_init_partial_template_write},
+        {"Init failed template write", "preserve template and clean temporary storage", test_init_failed_template_write},
+        {"Init replaces template symlink", "preserve the symlink target", test_init_replaces_template_symlink},
         {"Mtimes failed write", "preserve previous index after a write failure", test_mtimes_failed_write},
         {"Create failed file open", "remove new directory when MAIN.md cannot be opened", test_create_failed_file_open},
         {"Create failed write", "remove empty MAIN.md and new directory after a write failure", test_create_failed_write},
         {"Create partial write", "remove partially written MAIN.md and preserve existing entries", test_create_partial_write},
 #endif
+        {"Init failed template replacement", "preserve destination and clean temporary storage", test_init_failed_template_replacement},
         {"Mtimes failed replacement", "preserve destination and clean temporary storage", test_mtimes_failed_replacement},
         {"Mtimes I/O errors", "missing input and protected destinations", test_mtimes_io_errors},
         {"Open finds MADO", "Repository::open finds MADO in cwd", test_open_finds_mado},
