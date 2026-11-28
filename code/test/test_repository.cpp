@@ -1486,6 +1486,75 @@ static void test_mtimes_io_errors() {
     test(missing && unwritable && protected_entry && contents == "original");
 }
 
+#ifndef _WIN32
+static bool check_create_io_failure(int resource, rlim_t maximum) {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const auto existing = make_entry(tmp.path(), "20260102-000000", "original");
+    const auto entries_before = std::distance(std::filesystem::directory_iterator(repo.root()),
+                                            std::filesystem::directory_iterator{});
+
+    struct Resource_Limit {
+        int resource;
+        rlimit previous{};
+        decltype(std::signal(SIGXFSZ, SIG_IGN)) handler = SIG_DFL;
+
+        explicit Resource_Limit(int selected) : resource(selected) {
+            if (getrlimit(resource, &previous) != 0)
+                throw std::runtime_error("Cannot read resource limit");
+
+            if (resource == RLIMIT_FSIZE)
+                handler = std::signal(SIGXFSZ, SIG_IGN);
+        }
+
+        ~Resource_Limit() {
+            setrlimit(resource, &previous);
+            if (resource == RLIMIT_FSIZE)
+                std::signal(SIGXFSZ, handler);
+        }
+    };
+
+    bool rejected = false;
+    {
+        Resource_Limit limit(resource);
+        auto restricted = limit.previous;
+        restricted.rlim_cur = maximum;
+        if (setrlimit(resource, &restricted) != 0)
+            throw std::runtime_error("Cannot restrict resource limit");
+
+        try {
+            repo.create("-io-failure");
+        } catch (const Repository_Error &) {
+            // The failure must come from writing MAIN.md, after mkdir succeeds.
+        } catch (const std::runtime_error &error) {
+            const std::string message = error.what();
+            rejected = message.starts_with("Cannot write ") &&
+                       message.find(repo.root().string()) != std::string::npos &&
+                       message.ends_with("-io-failure/" + std::string(ENTRY_FILE));
+        }
+    }
+
+    std::ifstream in(existing / ENTRY_FILE, std::ios::binary);
+    const std::string content(std::istreambuf_iterator<char>(in), {});
+    return rejected && content == "original" &&
+           std::distance(std::filesystem::directory_iterator(repo.root()),
+                         std::filesystem::directory_iterator{}) == entries_before;
+}
+
+static void test_create_failed_file_open() {
+    test(check_create_io_failure(RLIMIT_NOFILE, 0));
+}
+
+static void test_create_failed_write() {
+    test(check_create_io_failure(RLIMIT_FSIZE, 0));
+}
+
+static void test_create_partial_write() {
+    constexpr rlim_t PARTIAL_FILE_SIZE = 8;
+    test(check_create_io_failure(RLIMIT_FSIZE, PARTIAL_FILE_SIZE));
+}
+#endif
+
 static void test_create_timestamp_collision() {
     Temp_Dir tmp;
     const auto repo = Repository::init(tmp.path(), true);
@@ -1624,6 +1693,9 @@ int main() {
 #ifndef _WIN32
         {"Mtimes replaces symlink", "preserve the symlink target", test_mtimes_replaces_symlink},
         {"Mtimes failed write", "preserve previous index after a write failure", test_mtimes_failed_write},
+        {"Create failed file open", "remove new directory when MAIN.md cannot be opened", test_create_failed_file_open},
+        {"Create failed write", "remove empty MAIN.md and new directory after a write failure", test_create_failed_write},
+        {"Create partial write", "remove partially written MAIN.md and preserve existing entries", test_create_partial_write},
 #endif
         {"Mtimes failed replacement", "preserve destination and clean temporary storage", test_mtimes_failed_replacement},
         {"Mtimes I/O errors", "missing input and protected destinations", test_mtimes_io_errors},
