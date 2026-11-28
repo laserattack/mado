@@ -305,6 +305,28 @@
   residue remains, including after failed commands. Only artifacts the user
   explicitly asked to retain may remain after the response.
 
+# README documentation
+
+- Keep `README.md` synchronized with public behavior. When changing commands,
+  flags, output formats, repository metadata, query syntax, or semantics, update
+  the corresponding README documentation in the same change.
+- Document every CLI command and alias, every supported flag spelling, flag
+  placement, defaults, accepted values, and relevant interactions. Include a
+  practical example for each command and flag.
+- Document every query field, operator, predicate, logical construction, list
+  and range form, quoting and escaping rule, glob construction, timestamp
+  format, time macro, and abbreviation mechanism. Explain precedence, value
+  types, boundary behavior, limits, and non-obvious matching semantics, with
+  examples for each construction.
+- Describe metadata layout and defaults, output schemas, sorting, templates,
+  and modification-time preservation sufficiently for users to use them without
+  reading implementation code. Preserve the README's established language and
+  style, and organize the reference so users can find individual features.
+- Verify documentation against project-owned implementations and tests. Check
+  that examples use supported syntax and flags; do not describe planned or
+  inferred behavior as implemented. Documentation-only edits do not require a
+  version bump or code coverage/sanitizer runs.
+
 # Versioning
 
 - Follow Semantic Versioning (`MAJOR.MINOR.PATCH`).
