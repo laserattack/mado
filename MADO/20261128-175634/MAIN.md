@@ -1,0 +1,3 @@
+- NAME: поддержка разных маркдаун расширений
+- TAGS: feat
+- STATUS: opened
