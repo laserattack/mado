@@ -54,8 +54,8 @@
 # Naming
 
 - Use `Word_Word_Word` for classes and structs, `WORD_WORD` for
-  global variables and constants, and `word_word` for ordinary
-  variables, functions, and methods.
+  all global variables, including global constants, and `word_word` for
+  non-global variables and constants, functions, and methods.
 
 # Constants
 

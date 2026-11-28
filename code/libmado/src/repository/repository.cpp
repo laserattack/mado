@@ -143,13 +143,13 @@ void write_default_template(const std::filesystem::path &path, const std::string
     }
     // Reserve a unique sibling directory, as for the mtime index, so
     // concurrent writers never share a temporary file.
-    constexpr std::string_view TEMP_PREFIX = ".mado-template-";
-    constexpr const char *TEMP_FILE = "template";
+    constexpr std::string_view temp_prefix = ".mado-template-";
+    constexpr const char *temp_file = "template";
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     std::filesystem::path temporary_dir;
     for (uint64_t attempt = 0;; ++attempt) {
         temporary_dir = path.parent_path() /
-            (std::string(TEMP_PREFIX) + std::to_string(stamp) + "-" + std::to_string(attempt));
+            (std::string(temp_prefix) + std::to_string(stamp) + "-" + std::to_string(attempt));
         std::error_code error;
         const bool created = std::filesystem::create_directory(temporary_dir, error);
         if (error)
@@ -160,7 +160,7 @@ void write_default_template(const std::filesystem::path &path, const std::string
     }
 
     try {
-        const auto temporary = temporary_dir / TEMP_FILE;
+        const auto temporary = temporary_dir / temp_file;
         std::ofstream out(temporary, std::ios::binary);
         out << content;
         out.close();
@@ -243,12 +243,12 @@ class Entry_File : public std::streambuf {
         if (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
             throw Repository_Error("Missing regular file " + path_.string());
 
-        constexpr uint64_t WINDOWS_TICKS_PER_SECOND = 10000000;
-        constexpr int64_t WINDOWS_EPOCH_SECONDS = 11644473600;
+        constexpr uint64_t windows_ticks_per_second = 10000000;
+        constexpr int64_t windows_epoch_seconds = 11644473600;
         const uint64_t ticks = (uint64_t{information.ftLastWriteTime.dwHighDateTime} << 32) |
                               information.ftLastWriteTime.dwLowDateTime;
-        mtime_ = static_cast<std::time_t>(static_cast<int64_t>(ticks / WINDOWS_TICKS_PER_SECOND) -
-                                          WINDOWS_EPOCH_SECONDS);
+        mtime_ = static_cast<std::time_t>(static_cast<int64_t>(ticks / windows_ticks_per_second) -
+                                          windows_epoch_seconds);
 #else
         struct stat information{};
         if (fstat(descriptor, &information) != 0)
@@ -293,10 +293,10 @@ class Entry_File : public std::streambuf {
         throw std::runtime_error(std::string(operation) + " " + path_.string() + ": " + error.message());
     }
 
-    static constexpr size_t BUFFER_BYTES = 8192;
+    static constexpr size_t buffer_bytes = 8192;
     std::filesystem::path path_;
     std::unique_ptr<FILE, decltype(&std::fclose)> file_{nullptr, &std::fclose};
-    std::array<char, BUFFER_BYTES> buffer_{};
+    std::array<char, buffer_bytes> buffer_{};
     std::time_t mtime_{};
 };
 
@@ -321,12 +321,12 @@ bool read_header_line(std::istream &in, std::string &line,
 }
 
 std::string_view trim_view(std::string_view text) {
-    constexpr std::string_view WHITESPACE = " \t\r\n";
-    const auto start = text.find_first_not_of(WHITESPACE);
+    constexpr std::string_view whitespace = " \t\r\n";
+    const auto start = text.find_first_not_of(whitespace);
     if (start == std::string_view::npos)
         return {};
 
-    const auto end = text.find_last_not_of(WHITESPACE);
+    const auto end = text.find_last_not_of(whitespace);
     return text.substr(start, end - start + 1);
 }
 
@@ -835,13 +835,13 @@ std::filesystem::path Repository::dump_mtimes(const std::filesystem::path &file)
 
     // Reserve a unique sibling directory so concurrent writers never share a
     // temporary file. Keeping it beside the destination permits atomic rename.
-    constexpr std::string_view TEMP_PREFIX = ".mado-mtimes-";
-    constexpr const char *TEMP_FILE = "index";
+    constexpr std::string_view temp_prefix = ".mado-mtimes-";
+    constexpr const char *temp_file = "index";
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     std::filesystem::path temporary_dir;
     for (uint64_t attempt = 0;; ++attempt) {
         temporary_dir = destination.parent_path() /
-            (std::string(TEMP_PREFIX) + std::to_string(stamp) + "-" + std::to_string(attempt));
+            (std::string(temp_prefix) + std::to_string(stamp) + "-" + std::to_string(attempt));
         std::error_code error;
         const bool created = std::filesystem::create_directory(temporary_dir, error);
         if (error)
@@ -852,7 +852,7 @@ std::filesystem::path Repository::dump_mtimes(const std::filesystem::path &file)
     }
 
     try {
-        const auto temporary = temporary_dir / TEMP_FILE;
+        const auto temporary = temporary_dir / temp_file;
         std::ofstream out(temporary, std::ios::binary);
         out << MTIMES_HEADER << '\n';
 

@@ -250,7 +250,7 @@ Token Lexer::parse_unquoted_value() {
     if (!identifier)
         return make_token(Token_Type::String, std::move(result), start);
 
-    static const auto KEYWORDS = [] {
+    static const auto keywords = [] {
         std::vector<std::pair<std::string, Token_Type>> keywords;
         for (int i = 0; i < static_cast<int>(Token_Type::Invalid); ++i) {
             const auto type = static_cast<Token_Type>(i);
@@ -261,8 +261,8 @@ Token Lexer::parse_unquoted_value() {
     }();
 
     const auto found = mado::common::find_fuzzy_match(
-        result, KEYWORDS, [](const auto &item) -> const std::string & { return item.first; });
-    const auto type = found == KEYWORDS.end() ? Token_Type::String : found->second;
+        result, keywords, [](const auto &item) -> const std::string & { return item.first; });
+    const auto type = found == keywords.end() ? Token_Type::String : found->second;
     return make_token(type, std::move(result), start);
 }
 

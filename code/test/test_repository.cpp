@@ -99,8 +99,8 @@ std::unique_ptr<Ast_Node> parse(const std::string &query) {
 static void test_find_worker_counts() {
     Temp_Dir tmp;
     const auto repo = Repository::init(tmp.path(), true);
-    constexpr size_t ENTRY_COUNT = 24;
-    for (size_t index = 0; index < ENTRY_COUNT; ++index) {
+    constexpr size_t entry_count = 24;
+    for (size_t index = 0; index < entry_count; ++index) {
         make_entry(tmp.path(), "20260101-000000 entry-" + std::to_string(index),
             index % 2 == 0 ? "- NAME: Selected\n\nneedle\n" : "- NAME: Other\n\nhaystack\n");
     }
@@ -113,7 +113,7 @@ static void test_find_worker_counts() {
         const auto ast = parse(query);
         for (bool load_body : {false, true}) {
             const auto sequential = repo.find(ast.get(), load_body);
-            for (size_t workers : {size_t{1}, size_t{4}, ENTRY_COUNT * 2}) {
+            for (size_t workers : {size_t{1}, size_t{4}, entry_count * 2}) {
                 const auto entries = repo.find(ast.get(), load_body, workers);
                 correct &= entries.size() == sequential.size();
                 for (size_t index = 0; index < std::min(entries.size(), sequential.size()); ++index) {
@@ -126,7 +126,7 @@ static void test_find_worker_counts() {
         }
     }
 
-    test(correct && repo.find(nullptr, false, 4).size() == ENTRY_COUNT);
+    test(correct && repo.find(nullptr, false, 4).size() == entry_count);
 }
 
 static void test_find_parallel_empty_or_missing_repository() {
@@ -149,8 +149,8 @@ static void test_find_parallel_empty_or_missing_repository() {
 static void test_find_parallel_propagates_errors() {
     Temp_Dir tmp;
     const auto repo = Repository::init(tmp.path(), true);
-    constexpr size_t ENTRY_COUNT = 24;
-    for (size_t index = 0; index < ENTRY_COUNT; ++index)
+    constexpr size_t entry_count = 24;
+    for (size_t index = 0; index < entry_count; ++index)
         make_entry(tmp.path(), "20260101-000000 entry-" + std::to_string(index), "- NAME: Example\n");
 
     const Ast_Comparison_Operator_Node ast(Ast_Comparison_Field::Any,
@@ -162,7 +162,7 @@ static void test_find_parallel_propagates_errors() {
         rejected = true;
     }
 
-    test(rejected && repo.find(nullptr, false, 4).size() == ENTRY_COUNT);
+    test(rejected && repo.find(nullptr, false, 4).size() == entry_count);
 }
 
 static void test_zero_worker_count() {
@@ -188,8 +188,8 @@ static void test_zero_worker_count() {
 static void test_remove_parallel_loading() {
     Temp_Dir tmp;
     const auto repo = Repository::init(tmp.path(), true);
-    constexpr size_t ENTRY_COUNT = 12;
-    for (size_t index = 0; index < ENTRY_COUNT; ++index)
+    constexpr size_t entry_count = 12;
+    for (size_t index = 0; index < entry_count; ++index)
         make_entry(tmp.path(), "20260101-000000 entry-" + std::to_string(index), "- NAME: Example\n");
 
     const auto sequential = repo.find(nullptr);
@@ -203,8 +203,8 @@ static void test_remove_parallel_loading() {
     }, 4);
     const auto remaining = repo.remove(nullptr, size_t{4});
 
-    test(correct && visited == ENTRY_COUNT && result.removed.size() == ENTRY_COUNT / 2 &&
-         result.failed.empty() && remaining.removed.size() == ENTRY_COUNT / 2 &&
+    test(correct && visited == entry_count && result.removed.size() == entry_count / 2 &&
+         result.failed.empty() && remaining.removed.size() == entry_count / 2 &&
          remaining.failed.empty() && repo.find(nullptr).empty());
 }
 
@@ -1493,9 +1493,9 @@ static bool check_mtimes_symlink(bool directory_link, bool strict) {
                            error == std::errc::operation_not_permitted ||
                            error == std::errc::operation_not_supported;
 #if defined(_WIN32)
-        constexpr int SYMLINK_PRIVILEGE_NOT_HELD = 1314;
+        constexpr int symlink_privilege_not_held = 1314;
         unavailable |= error.category() == std::system_category() &&
-                       error.value() == SYMLINK_PRIVILEGE_NOT_HELD;
+                       error.value() == symlink_privilege_not_held;
 #endif
         if (!unavailable)
             throw std::filesystem::filesystem_error("Cannot create test symlink", linked_dir, error);
@@ -1695,8 +1695,8 @@ static void test_init_failed_template_write() {
 }
 
 static void test_init_partial_template_write() {
-    constexpr rlim_t PARTIAL_FILE_SIZE = 8;
-    test(check_init_template_write_failure(PARTIAL_FILE_SIZE));
+    constexpr rlim_t partial_file_size = 8;
+    test(check_init_template_write_failure(partial_file_size));
 }
 
 #endif
@@ -1858,8 +1858,8 @@ static void test_create_failed_write() {
 }
 
 static void test_create_partial_write() {
-    constexpr rlim_t PARTIAL_FILE_SIZE = 8;
-    test(check_create_io_failure(RLIMIT_FSIZE, PARTIAL_FILE_SIZE));
+    constexpr rlim_t partial_file_size = 8;
+    test(check_create_io_failure(RLIMIT_FSIZE, partial_file_size));
 }
 #endif
 
@@ -1868,10 +1868,10 @@ static void test_create_timestamp_collision() {
     const auto repo = Repository::init(tmp.path(), true);
 
     // Reserve a bounded clock window so crossing a second cannot make the test flaky.
-    constexpr std::time_t COLLISION_WINDOW_SECONDS = 120;
+    constexpr std::time_t collision_window_seconds = 120;
     const auto now = std::time(nullptr);
     const std::string suffix = "-collision";
-    for (std::time_t offset = -COLLISION_WINDOW_SECONDS; offset <= COLLISION_WINDOW_SECONDS; ++offset)
+    for (std::time_t offset = -collision_window_seconds; offset <= collision_window_seconds; ++offset)
         make_entry(tmp.path(), mado::common::format_timestamp_utc(now + offset) + suffix, "original");
 
     bool rejected = false;
@@ -1891,7 +1891,7 @@ static void test_create_timestamp_collision() {
         const std::string content(std::istreambuf_iterator<char>(in), {});
         preserved &= content == "original";
     }
-    test(rejected && preserved && count == 2 * COLLISION_WINDOW_SECONDS + 1);
+    test(rejected && preserved && count == 2 * collision_window_seconds + 1);
 }
 
 static void test_create_after_repository_replaced_with_file() {

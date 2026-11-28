@@ -68,13 +68,13 @@ bool equals_ignore_case(const std::string &str1, const std::string &str2) {
 }
 
 bool is_valid_utf8(const std::string &str) {
-    constexpr size_t MAX_CODEPOINT_BYTES = 4;
+    constexpr size_t max_codepoint_bytes = 4;
     size_t offset = 0;
     while (offset < str.size()) {
         utf8proc_int32_t codepoint = 0;
         const auto length = utf8proc_iterate(
             reinterpret_cast<const utf8proc_uint8_t *>(str.data() + offset),
-            static_cast<utf8proc_ssize_t>(std::min(str.size() - offset, MAX_CODEPOINT_BYTES)),
+            static_cast<utf8proc_ssize_t>(std::min(str.size() - offset, max_codepoint_bytes)),
             &codepoint);
         if (length < 0)
             return false;

@@ -54,10 +54,10 @@ static void test_glob_matching() {
 }
 
 static void test_glob_long_patterns() {
-    constexpr size_t LONG_PATTERN_LENGTH = 1024;
-    const std::string literal(LONG_PATTERN_LENGTH, 'a');
+    constexpr size_t long_pattern_length = 1024;
+    const std::string literal(long_pattern_length, 'a');
     const Glob_Pattern pattern(literal.c_str());
-    const Glob_Pattern wildcards((std::string(LONG_PATTERN_LENGTH, '?') + "*z").c_str());
+    const Glob_Pattern wildcards((std::string(long_pattern_length, '?') + "*z").c_str());
 
     test(pattern.matches(literal) == true && pattern.matches(literal + "a") == false &&
          pattern.matches(literal.substr(1)) == false &&
@@ -249,9 +249,9 @@ static void test_glob_resource_limits() {
 static void test_fuzzy_legacy_scores() {
     std::mt19937 random(0x66757a7a);
     const std::string alphabet = std::string("aaaabb_ABЯя") + '\0';
-    constexpr uint64_t FNV_OFFSET_BASIS = 14695981039346656037ULL;
-    constexpr uint64_t FNV_PRIME = 1099511628211ULL;
-    uint64_t hash = FNV_OFFSET_BASIS;
+    constexpr uint64_t fnv_offset_basis = 14695981039346656037ULL;
+    constexpr uint64_t fnv_prime = 1099511628211ULL;
+    uint64_t hash = fnv_offset_basis;
     for (size_t trial = 0; trial < 20000; ++trial) {
         std::string pattern;
         std::string value;
@@ -263,8 +263,8 @@ static void test_fuzzy_legacy_scores() {
             value += alphabet[random() % alphabet.size()];
         for (const bool ignore_case : {false, true}) {
             const auto score = fuzzy_match(pattern, value, ignore_case);
-            hash = (hash ^ score.has_value()) * FNV_PRIME;
-            hash = (hash ^ static_cast<uint32_t>(score.value_or(0))) * FNV_PRIME;
+            hash = (hash ^ score.has_value()) * fnv_prime;
+            hash = (hash ^ static_cast<uint32_t>(score.value_or(0))) * fnv_prime;
         }
     }
     // Recorded from the recursive implementation at 0cd5906f; checks exact

@@ -28,13 +28,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
     // Bound the independent DP oracle inputs. Large-input termination is
     // checked by ordinary tests.
-    constexpr size_t MAX_REFERENCE_PATTERN = 8;
-    constexpr size_t MAX_REFERENCE_TEXT = 16;
+    constexpr size_t max_reference_pattern = 8;
+    constexpr size_t max_reference_text = 16;
     if (size == 0)
         return 0;
-    const size_t pattern_size = std::min(size - 1, static_cast<size_t>(data[0]) % (MAX_REFERENCE_PATTERN + 1));
+    const size_t pattern_size = std::min(size - 1, static_cast<size_t>(data[0]) % (max_reference_pattern + 1));
     const std::string pattern(reinterpret_cast<const char *>(data + 1), pattern_size);
-    const size_t text_size = std::min(size - 1 - pattern_size, MAX_REFERENCE_TEXT);
+    const size_t text_size = std::min(size - 1 - pattern_size, max_reference_text);
     const std::string text(reinterpret_cast<const char *>(data + 1 + pattern_size), text_size);
     const auto lower_pattern = mado::common::utf8_tolower(pattern);
     const auto lower_text = mado::common::utf8_tolower(text);

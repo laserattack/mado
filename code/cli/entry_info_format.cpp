@@ -18,7 +18,7 @@ void print_json_string(const std::string &str, std::ostream &os) {
     if (!mado::common::is_valid_utf8(str))
         throw mado::entry::Entry_Error("Invalid UTF-8 in JSON output");
 
-    constexpr unsigned char JSON_CONTROL_LIMIT = 0x20;
+    constexpr unsigned char json_control_limit = 0x20;
     os << '"';
     for (char c : str) {
         switch (c) {
@@ -32,7 +32,7 @@ void print_json_string(const std::string &str, std::ostream &os) {
             os << "\\t";
             break;
         default:
-            if (const auto byte = static_cast<unsigned char>(c); byte < JSON_CONTROL_LIMIT)
+            if (const auto byte = static_cast<unsigned char>(c); byte < json_control_limit)
                 os << std::format("\\u{:04x}", byte);
             else
                 os << c;

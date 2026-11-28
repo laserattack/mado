@@ -83,9 +83,9 @@ bool check_body_loading(const std::string &query, const std::string &sort_spec,
 } // namespace
 
 static void test_parallel_sort_field_matrix() {
-    constexpr size_t ENTRY_COUNT = 17003;
-    std::vector<mado::entry::Entry> original(ENTRY_COUNT);
-    for (size_t index = 0; index < ENTRY_COUNT; ++index) {
+    constexpr size_t entry_count = 17003;
+    std::vector<mado::entry::Entry> original(entry_count);
+    for (size_t index = 0; index < entry_count; ++index) {
         auto &entry = original[index];
         entry.set_path(std::to_string(index));
         const auto group = index * 7919 % 13;
