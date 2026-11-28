@@ -1,0 +1,2 @@
+option('fuzzing', type: 'boolean', value: false,
+       description: 'Build the instrumented query libFuzzer target (requires Clang with libFuzzer)')

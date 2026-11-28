@@ -1,0 +1,1 @@
+(name == "привет" or tag = anyof(work, home)) and not priority > 42

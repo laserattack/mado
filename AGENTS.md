@@ -143,6 +143,38 @@
 - Use exactly one `test()` call per test function. Combine multiple
   conditions in that call with `&&`.
 
+# Sanitizers and fuzzing
+
+- Run `python3 scripts/check-safety.py --mode sanitizers` after changes to
+  project C/C++ code or tests. This runs the full test suite under ASan/UBSan.
+- After changes to query lexing, parsing, AST construction, diagnostic
+  formatting, or shared code used by these operations, also run
+  `python3 scripts/check-safety.py --mode fuzz --seconds 60`.
+  Use `--seconds 600` for substantial changes to input handling or recursion.
+- Run `python3 scripts/check-safety.py` to perform both stages locally.
+  The equivalent Meson target is `meson compile -C build check-safety`
+  (reconfigure an existing build after adding the target). No scheduled
+  execution or GitHub Actions is required.
+- Use Clang with ASan/UBSan runtimes and libFuzzer. The script automatically
+  selects Homebrew LLVM on macOS; use `--cc` and `--cxx` for explicit paths.
+  Report missing tooling or unsupported configurations as verification
+  limitations; do not silently skip a stage or disable sanitizer checks.
+- Fuzz the lexer and parser directly through libmado. Treat Parse_Error as
+  expected for invalid syntax, and exercise diagnostic formatting as well.
+  Do not catch unexpected exceptions merely to make fuzzing pass.
+- Sanitizer findings, crashes, unexpected exceptions, input timeouts, and
+  memory-limit failures must fail verification. Preserve failing inputs in
+  the ignored `build/safety-artifacts/` directory until investigated.
+  Reproduce failures and add focused libmado regression tests for confirmed
+  project bugs; keep useful input seeds in `scripts/fuzz/corpus/`.
+- Keep temporary builds and generated corpus under ignored `build/` paths
+  and clean them up on success and failure. Never stage generated artifacts.
+- Report the command, fuzzing duration, and outcome. Console progress alone
+  is not a completed check; require a successful exit and final
+  `Safety checks passed`. Do not claim that a successful fuzz run proves
+  correct ASTs or query results: retain assertions in ordinary tests and
+  run the separate coverage check below.
+
 # Coverage requirements
 
 - Run `python3 scripts/check-coverage.py` after changes to project code or tests.

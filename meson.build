@@ -11,6 +11,17 @@ subdir('code/libmado')
 subdir('code/cli')
 subdir('code/test')
 
+if get_option('fuzzing')
+  executable('fuzz_query', 'scripts/fuzz/query.cpp',
+             dependencies: libmado_fuzz_dep,
+             cpp_args: fuzz_args,
+             link_args: ['-fsanitize=fuzzer'])
+endif
+
 run_target('check-coverage',
            command: [import('python').find_installation(),
                      files('scripts/check-coverage.py')])
+
+run_target('check-safety',
+           command: [import('python').find_installation(),
+                     files('scripts/check-safety.py')])

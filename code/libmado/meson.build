@@ -39,3 +39,27 @@ libmado_dep = declare_dependency(
   dependencies: threads_dep,
   link_with: libmado,
   include_directories: libmado_inc)
+
+if get_option('fuzzing')
+  if meson.get_compiler('cpp').get_id() not in ['clang', 'clang-cl']
+    error('Query fuzzing requires Clang with libFuzzer')
+  endif
+  fuzz_args = ['-fsanitize=fuzzer-no-link']
+  if host_machine.system() == 'darwin'
+    # Apple's linker rejects PC-table relocations from upstream LLVM.
+    # Inline counters still guide fuzzing; sanitizer checks remain enabled.
+    fuzz_args += ['-fno-sanitize-coverage=pc-table']
+  endif
+
+  libmado_fuzz = static_library('mado_fuzz',
+                                libmado_src,
+                                dependencies: threads_dep,
+                                include_directories: [libmado_inc, libmado_private_inc],
+                                c_args: fuzz_args,
+                                cpp_args: fuzz_args)
+
+  libmado_fuzz_dep = declare_dependency(
+    dependencies: threads_dep,
+    link_with: libmado_fuzz,
+    include_directories: libmado_inc)
+endif
