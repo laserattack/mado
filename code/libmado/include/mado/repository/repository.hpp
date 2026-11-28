@@ -72,12 +72,11 @@ class Repository {
     /// Entry::body() when `load_body` is true or the filter contains a Body
     /// comparison, including nested comparisons; otherwise body() is empty.
     /// Invalid entries are skipped.
-    /// Returns an empty result if the repository cannot be opened for iteration.
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
-    /// @throws std::runtime_error If advancing directory iteration, inspecting
-    /// a directory entry, or reading an entry fails, or if an entry's path
+    /// @throws std::runtime_error If opening or advancing directory iteration,
+    /// inspecting a directory entry, or reading an entry fails, or if an entry's path
     /// or modification time cannot be converted during loading or matching.
     std::vector<mado::entry::Entry> find(const mado::query::Ast_Node *filter,
                                        bool load_body = false) const;
@@ -90,14 +89,13 @@ class Repository {
     /// Entry::body() when `load_body` is true or the filter contains a Body
     /// comparison, including nested comparisons; otherwise body() is empty.
     /// Invalid entries are skipped.
-    /// Returns an empty result if the repository cannot be opened for iteration.
     /// @throws Repository_Error If `worker_count` is zero.
     /// @throws std::system_error If starting or joining a worker thread fails.
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
-    /// @throws std::runtime_error If advancing directory iteration, inspecting
-    /// a directory entry, or reading an entry fails, or if an entry's path
+    /// @throws std::runtime_error If opening or advancing directory iteration,
+    /// inspecting a directory entry, or reading an entry fails, or if an entry's path
     /// or modification time cannot be converted during loading or matching.
     std::vector<mado::entry::Entry> find(const mado::query::Ast_Node *filter,
                                        bool load_body, size_t worker_count) const;
@@ -109,8 +107,8 @@ class Repository {
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
-    /// @throws std::runtime_error If advancing directory iteration, inspecting
-    /// a directory entry, or reading an entry fails, or if an entry's path
+    /// @throws std::runtime_error If opening or advancing directory iteration,
+    /// inspecting a directory entry, or reading an entry fails, or if an entry's path
     /// or modification time cannot be converted during loading or matching.
     Remove_Result remove(const mado::query::Ast_Node *filter) const;
 
@@ -124,8 +122,8 @@ class Repository {
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
-    /// @throws std::runtime_error If advancing directory iteration, inspecting
-    /// a directory entry, or reading an entry fails, or if an entry's path
+    /// @throws std::runtime_error If opening or advancing directory iteration,
+    /// inspecting a directory entry, or reading an entry fails, or if an entry's path
     /// or modification time cannot be converted during loading or matching.
     Remove_Result remove(const mado::query::Ast_Node *filter, size_t worker_count) const;
 
@@ -139,8 +137,8 @@ class Repository {
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
-    /// @throws std::runtime_error If advancing directory iteration, inspecting
-    /// a directory entry, or reading an entry fails, or if an entry's path
+    /// @throws std::runtime_error If opening or advancing directory iteration,
+    /// inspecting a directory entry, or reading an entry fails, or if an entry's path
     /// or modification time cannot be converted during loading or matching.
     Remove_Result remove(
         const mado::query::Ast_Node *filter,
@@ -159,8 +157,8 @@ class Repository {
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
-    /// @throws std::runtime_error If advancing directory iteration, inspecting
-    /// a directory entry, or reading an entry fails, or if an entry's path
+    /// @throws std::runtime_error If opening or advancing directory iteration,
+    /// inspecting a directory entry, or reading an entry fails, or if an entry's path
     /// or modification time cannot be converted during loading or matching.
     Remove_Result remove(
         const mado::query::Ast_Node *filter,
@@ -189,14 +187,12 @@ class Repository {
     /// Invalid entries are skipped.
     /// If `action` throws Repository_Error
     /// or mado::entry::Entry_Error, iteration continues with the next entry.
-    /// Returns without calling `action` if the repository cannot be opened
-    /// for iteration.
     /// @throws std::bad_function_call If `action` is empty and an entry matches.
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
-    /// @throws std::runtime_error If advancing directory iteration, inspecting
-    /// a directory entry, or reading an entry fails, or if an entry's path
+    /// @throws std::runtime_error If opening or advancing directory iteration,
+    /// inspecting a directory entry, or reading an entry fails, or if an entry's path
     /// or modification time cannot be converted during loading or matching.
     /// @throws ... Any other exception thrown by `action`.
     void for_each_matching(const mado::query::Ast_Node *filter,

@@ -271,16 +271,9 @@ std::vector<mado::entry::Entry> Repository::find(
         return result;
     }
 
-    std::error_code ec;
-    if (!std::filesystem::is_directory(root_, ec))
-        return {};
-
     std::vector<std::filesystem::path> paths;
-    for (const auto &dir_entry : std::filesystem::directory_iterator(root_, ec)) {
-        if (ec)
-            break;
+    for (const auto &dir_entry : std::filesystem::directory_iterator(root_))
         paths.push_back(dir_entry.path());
-    }
 
     load_body = load_body || mado::query::ast_uses_field(filter, mado::query::Ast_Comparison_Field::Body);
     std::vector<std::optional<mado::entry::Entry>> matches(paths.size());
@@ -402,17 +395,10 @@ void Repository::for_each_matching(const mado::query::Ast_Node *filter,
                                    std::function<bool(mado::entry::Entry)> action,
                                    bool load_body) const {
 
-    std::error_code ec;
-    if (!std::filesystem::is_directory(root_, ec))
-        return;
-
     load_body = load_body || mado::query::ast_uses_field(filter, mado::query::Ast_Comparison_Field::Body);
     mado::interpreter::Interpreter interp;
 
-    for (const auto &dir_entry : std::filesystem::directory_iterator(root_, ec)) {
-        if (ec)
-            break;
-
+    for (const auto &dir_entry : std::filesystem::directory_iterator(root_)) {
         if (!dir_entry.is_directory())
             continue;
 

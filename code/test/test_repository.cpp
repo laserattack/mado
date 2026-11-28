@@ -135,7 +135,15 @@ static void test_find_parallel_empty_or_missing_repository() {
     const auto empty = repo.find(nullptr, false, 4);
     std::filesystem::remove_all(repo.root());
 
-    test(empty.empty() && repo.find(nullptr, false, 4).empty());
+    bool rejected = false;
+    try {
+        repo.find(nullptr, false, 4);
+    } catch (const std::filesystem::filesystem_error &error) {
+        rejected = error.path1() == repo.root() &&
+                   error.code() == std::errc::no_such_file_or_directory;
+    }
+
+    test(empty.empty() && rejected);
 }
 
 static void test_find_parallel_propagates_errors() {
@@ -1626,7 +1634,57 @@ static void test_find_after_repository_removed() {
     const auto repo = Repository::init(tmp.path(), true);
     std::filesystem::remove_all(repo.root());
 
-    test(repo.find(nullptr).empty());
+    bool rejected = false;
+    try {
+        repo.find(nullptr);
+    } catch (const std::filesystem::filesystem_error &error) {
+        rejected = error.path1() == repo.root() &&
+                   error.code() == std::errc::no_such_file_or_directory;
+    }
+
+    test(rejected);
+}
+
+static void test_iteration_rejects_non_directory_repository() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    std::filesystem::remove_all(repo.root());
+    std::ofstream(repo.root()) << "not a directory";
+
+    bool correct = true;
+    for (size_t workers : {size_t{1}, size_t{4}}) {
+        bool find_rejected = false;
+        bool remove_rejected = false;
+        try {
+            repo.find(nullptr, false, workers);
+        } catch (const std::filesystem::filesystem_error &error) {
+            find_rejected = error.path1() == repo.root() &&
+                            error.code() == std::errc::not_a_directory;
+        }
+
+        try {
+            repo.remove(nullptr, workers);
+        } catch (const std::filesystem::filesystem_error &error) {
+            remove_rejected = error.path1() == repo.root() &&
+                              error.code() == std::errc::not_a_directory;
+        }
+        correct &= find_rejected && remove_rejected;
+    }
+
+    bool callback_called = false;
+    bool iteration_rejected = false;
+    try {
+        repo.for_each_matching(nullptr, [&](mado::entry::Entry) {
+            callback_called = true;
+            return true;
+        });
+    } catch (const std::filesystem::filesystem_error &error) {
+        iteration_rejected = error.path1() == repo.root() &&
+                             error.code() == std::errc::not_a_directory;
+    }
+
+    test(correct && iteration_rejected && !callback_called &&
+         std::filesystem::is_regular_file(repo.root()));
 }
 
 static void test_find_skips_regular_files() {
@@ -1667,7 +1725,8 @@ int main() {
         {"Create collision", "preserve existing entries on timestamp collision", test_create_timestamp_collision},
         {"Create replaced repository", "report OS failure without changing the replacement file", test_create_after_repository_replaced_with_file},
         {"Create removed repository", "report missing parent without leaving artifacts", test_create_after_repository_removed},
-        {"Find removed repository", "return no entries after removal", test_find_after_repository_removed},
+        {"Find removed repository", "report directory iteration failure after removal", test_find_after_repository_removed},
+        {"Iteration rejects non-directory", "report a replaced repository without callbacks or deletion", test_iteration_rejects_non_directory_repository},
         {"Find skips files", "ignore timestamp-named regular files", test_find_skips_regular_files},
         {"Create NUL template", "reject embedded NUL before creating an entry", test_create_rejects_nul_template_name},
         {"Explicit body loading", "load text with or without a body filter", test_explicit_body_loading},

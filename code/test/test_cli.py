@@ -50,6 +50,30 @@ class Cli_Tests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         return path
 
+    @unittest.skipIf(os.name == "nt", "POSIX directory permissions required")
+    def test_repository_iteration_permission_denied(self):
+        entry = self.entry("20260101-000000", "- NAME: Keep\n")
+        original_permissions = self.repo.stat().st_mode
+        self.addCleanup(self.repo.chmod, original_permissions)
+        # Retain search permission so Repository.open can locate MADO,
+        # but deny listing its entries.
+        self.repo.chmod(0o111)
+        try:
+            list(self.repo.iterdir())
+        except PermissionError:
+            pass
+        else:
+            self.skipTest("current user bypasses directory read permissions")
+
+        checks = []
+        for command in ("ls", "info", "rm"):
+            query = ("all",) if command == "rm" else ()
+            for workers in ("1", "4"):
+                result = self.run_mado(command, "-j", workers, *query)
+                checks.append(self.check_error(result, str(self.repo)) and
+                              "Permission denied" in result.stderr)
+        self.test(all(checks) and entry.read_text(encoding="utf-8") == "- NAME: Keep\n")
+
     def test_query_resource_limits(self):
         nested = "(" * 12000 + "untagged" + ")" * 12000
         result = self.run_mado("debug-ast", nested)

@@ -6,6 +6,6 @@
 /// their maximum size.
 namespace mado {
 
-constexpr const char *VERSION = "2.0.0";
+constexpr const char *VERSION = "3.0.0";
 
 } // namespace mado
