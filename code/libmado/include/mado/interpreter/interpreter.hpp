@@ -1,6 +1,6 @@
 #pragma once
 
-#include <mado/common/glob_pattern.hpp>
+#include <mado/common/match_error.hpp>
 #include <mado/entry/entry.hpp>
 #include <mado/query/ast.hpp>
 
@@ -13,7 +13,7 @@ class Interpreter {
     /// empty name/status/tags, zero priority, or the never deadline. Field
     /// comparisons use numeric ordering for priority and string operators for
     /// text fields; string comparisons are case-insensitive. Glob syntax errors
-    /// produce a non-match (or a match for a negated glob operator).
+    /// produce a non-match for both positive and negated glob operators.
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.

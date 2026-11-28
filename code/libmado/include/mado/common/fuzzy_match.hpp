@@ -6,17 +6,20 @@
 #include <string>
 
 #include <mado/common/text_utils.hpp>
+#include <mado/common/match_error.hpp>
 
 namespace mado::common {
 
 /// Returns a score when every character in `pattern` occurs in order in `str`;
 /// comparisons honor `ignore_case`. Otherwise returns `std::nullopt`. An empty
-/// pattern matches with score 100.
+/// pattern matches with score 100. Uses iterative dynamic programming.
+/// @throws Match_Error If scoring exceeds 10 million state steps.
 std::optional<int32_t> fuzzy_match(const std::string &pattern, const std::string &str, bool ignore_case);
 
 /// Returns the candidate iterator with the highest fuzzy score, preferring an
 /// exact case-insensitive match immediately. Returns `std::end(candidates)` if
 /// the pattern is empty or no candidate matches.
+/// @throws Match_Error If scoring a candidate exceeds the matching budget.
 /// @throws ... Any exception from accessing or iterating over the range
 /// or invoking `get_name`.
 template <class Range, class Name>

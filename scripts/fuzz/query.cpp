@@ -1,3 +1,5 @@
+#include "../../code/test/matching_reference.hpp"
+
 #include <mado/common/fuzzy_match.hpp>
 #include <mado/common/glob_pattern.hpp>
 #include <mado/interpreter/interpreter.hpp>
@@ -24,8 +26,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         const auto diagnostic = error.format(query);
     }
 
-    // Bound the reference inputs: the original recursive matchers can take
-    // exponential time. Large-input termination is checked by ordinary tests.
+    // Bound the independent DP oracle inputs. Large-input termination is
+    // checked by ordinary tests.
     constexpr size_t MAX_REFERENCE_PATTERN = 8;
     constexpr size_t MAX_REFERENCE_TEXT = 16;
     if (size == 0)
@@ -36,6 +38,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     const std::string text(reinterpret_cast<const char *>(data + 1 + pattern_size), text_size);
     const auto lower_pattern = mado::common::utf8_tolower(pattern);
     const auto lower_text = mado::common::utf8_tolower(text);
+
+    if (lower_text.size() <= 10) {
+        for (const bool ignore_case : {false, true})
+            if (mado::common::fuzzy_match(lower_pattern, lower_text, ignore_case) !=
+                reference_fuzzy_score(lower_pattern, lower_text, ignore_case))
+                std::abort();
+    }
 
     mado::entry::Entry entry;
     entry.set_body(text);
@@ -49,17 +58,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             std::abort();
     }
 
-    Glob glob{};
-    const auto result = glob_compile(lower_pattern.c_str(), &glob);
-    const std::unique_ptr<Glob_Cmd, decltype(&std::free)> storage(glob.items, &std::free);
     const mado::common::Glob_Pattern compiled(lower_pattern.c_str());
-    const auto actual = compiled.matches(lower_text);
-    if (result.error) {
-        if (actual.has_value())
-            std::abort();
-    } else if (actual != glob_match(lower_text.data(), lower_text.size(), glob.items, glob.count)) {
+    if (compiled.matches(lower_text) != reference_glob_match(lower_pattern, lower_text))
         std::abort();
-    }
 
     return 0;
 }

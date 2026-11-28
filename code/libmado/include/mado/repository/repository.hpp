@@ -9,7 +9,7 @@
 #include <system_error>
 #include <vector>
 
-#include <mado/common/glob_pattern.hpp>
+#include <mado/common/match_error.hpp>
 #include <mado/entry/entry.hpp>
 #include <mado/query/ast.hpp>
 

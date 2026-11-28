@@ -1,4 +1,5 @@
 #include "test_utils.hpp"
+#include "matching_reference.hpp"
 
 #include <mado/common/fuzzy_match.hpp>
 #include <mado/common/glob_pattern.hpp>
@@ -64,32 +65,9 @@ static void test_glob_long_patterns() {
 }
 
 static void test_glob_syntax_errors() {
-    struct Error_Case {
-        const char *pattern;
-        const char *error;
-        size_t location;
-    };
-    const Error_Case cases[] = {
-        {R"(ab\)", GLOB_ERROR_UNFINISHED_ESCAPE, 3},
-        {R"(ab\x)", GLOB_ERROR_INVALID_ESCAPE, 3},
-        {R"([a\)", GLOB_ERROR_UNFINISHED_ESCAPE, 3},
-        {R"([a\x])", GLOB_ERROR_INVALID_ESCAPE, 3},
-        {"[ab", GLOB_ERROR_UNCLOSED_BLOCK, 3},
-        {"[a*]", GLOB_ERROR_UNESCAPED_SPECIAL, 2},
-        {"[a?]", GLOB_ERROR_UNESCAPED_SPECIAL, 2},
-        {"[a[]", GLOB_ERROR_UNESCAPED_SPECIAL, 2},
-        {"]", GLOB_ERROR_UNESCAPED_SPECIAL, 0},
-    };
-
     bool correct = true;
-    for (const auto &item : cases) {
-        Glob glob{};
-        const auto result = glob_compile(item.pattern, &glob);
-        const std::unique_ptr<Glob_Cmd, decltype(&std::free)> storage(glob.items, &std::free);
-        const Glob_Pattern pattern(item.pattern);
-        correct &= result.error == item.error && result.location == item.location &&
-                   !pattern.matches("anything").has_value();
-    }
+    for (const char *pattern : {R"(ab\)", R"(ab\x)", R"([a\)", R"([a\x])", "[ab", "[a*]", "[a?]", "[a[]", "]"})
+        correct &= !Glob_Pattern(pattern).matches("anything").has_value();
     test(correct);
 }
 
@@ -190,12 +168,9 @@ static void test_glob_iterative_equivalence() {
         end = texts.size();
     }
     for (const auto &pattern : patterns) {
-        Glob glob{};
-        glob_compile(pattern.c_str(), &glob);
-        const std::unique_ptr<Glob_Cmd, decltype(&std::free)> storage(glob.items, &std::free);
         const Glob_Pattern compiled(pattern.c_str());
         for (const auto &text : texts)
-            correct &= compiled.matches(text) == glob_match(text.data(), text.size(), glob.items, glob.count);
+            correct &= compiled.matches(text) == reference_glob_match(pattern, text);
     }
     test(correct);
 }
@@ -215,11 +190,8 @@ static void test_glob_generated_equivalence() {
         for (size_t i = 0; i < text_length; ++i)
             text += alphabet[random() % alphabet.size()];
 
-        Glob glob{};
-        const auto result = glob_compile(pattern.c_str(), &glob);
-        const std::unique_ptr<Glob_Cmd, decltype(&std::free)> storage(glob.items, &std::free);
         const Glob_Pattern compiled(pattern.c_str());
-        correct &= !result.error && compiled.matches(text) == glob_match(text.data(), text.size(), glob.items, glob.count);
+        correct &= compiled.matches(text) == reference_glob_match(pattern, text);
     }
     test(correct);
 }
@@ -253,10 +225,70 @@ static void test_glob_resource_limits() {
          stars.matches(large) == true && stars.matches("") == true && exhausted);
 }
 
+static void test_fuzzy_legacy_scores() {
+    std::mt19937 random(0x66757a7a);
+    const std::string alphabet = std::string("aaaabb_ABЯя") + '\0';
+    constexpr uint64_t FNV_OFFSET_BASIS = 14695981039346656037ULL;
+    constexpr uint64_t FNV_PRIME = 1099511628211ULL;
+    uint64_t hash = FNV_OFFSET_BASIS;
+    for (size_t trial = 0; trial < 20000; ++trial) {
+        std::string pattern;
+        std::string value;
+        const auto pattern_length = random() % 9;
+        const auto value_length = random() % 17;
+        for (size_t i = 0; i < pattern_length; ++i)
+            pattern += alphabet[random() % alphabet.size()];
+        for (size_t i = 0; i < value_length; ++i)
+            value += alphabet[random() % alphabet.size()];
+        for (const bool ignore_case : {false, true}) {
+            const auto score = fuzzy_match(pattern, value, ignore_case);
+            hash = (hash ^ score.has_value()) * FNV_PRIME;
+            hash = (hash ^ static_cast<uint32_t>(score.value_or(0))) * FNV_PRIME;
+        }
+    }
+    // Recorded from the recursive implementation at 0cd5906f; checks exact
+    // scores, not merely matching, without retaining its recursive code.
+    test(hash == 652263518091379058ULL);
+}
+
+static void test_fuzzy_resource_limits() {
+    const std::string large(1000000, 'a');
+    bool exhausted = false;
+    bool wide_exhausted = false;
+    try {
+        fuzzy_match(std::string(50000, 'a') + "b", large, false);
+    } catch (const Match_Error &error) {
+        exhausted = std::string(error.what()) == "Fuzzy matching exceeds 10000000 steps";
+    }
+    try {
+        fuzzy_match("a", std::string(10000001, 'a'), false);
+    } catch (const Match_Error &) {
+        wide_exhausted = true;
+    }
+    test(fuzzy_match(large, large, false) == 115 &&
+         !fuzzy_match(large + "b", large, false) && exhausted && wide_exhausted);
+}
+
+static void test_fuzzy_budget_boundary() {
+    std::string text(MATCH_STEP_LIMIT, 'a');
+    const bool accepted = fuzzy_match(text, text, false) == 115;
+    text += 'a';
+    bool exhausted = false;
+    try {
+        fuzzy_match(text, text, false);
+    } catch (const Match_Error &) {
+        exhausted = true;
+    }
+    test(accepted && exhausted);
+}
+
 int main() {
     const std::vector<Test_Case> tests = {
+        {"Fuzzy budget boundary", "accept exact step budget and reject the next step", test_fuzzy_budget_boundary},
+        {"Legacy fuzzy scores", "40000 exact scores recorded from the original implementation", test_fuzzy_legacy_scores},
+        {"Fuzzy resource limits", "million-byte direct calls and explicit budget failures", test_fuzzy_resource_limits},
         {"Generated glob equivalence", "20000 reproducible patterns with classes, escapes and arbitrary bytes", test_glob_generated_equivalence},
-        {"Glob equivalence", "exhaustive small patterns against the original matcher", test_glob_iterative_equivalence},
+        {"Glob equivalence", "exhaustive small patterns against an independent DP oracle", test_glob_iterative_equivalence},
         {"Glob budget boundary", "accept exact budget and reject the next step", test_glob_budget_boundary},
         {"Glob resource limits", "huge patterns and bounded pathological matching", test_glob_resource_limits},
         {"Fuzzy matching boundaries", "empty patterns, case, order and word boundaries", test_fuzzy_matching_boundaries},
