@@ -116,6 +116,19 @@ class Cli_Tests(unittest.TestCase):
             checks.append(reported or signaled)
         self.test(all(checks))
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "POSIX named pipes required")
+    def test_listing_skips_fifo_main_file(self):
+        regular = self.entry("20260101-000000", "- NAME: Keep\n")
+        fifo = self.repo / "20260102-000000" / "MAIN.md"
+        fifo.parent.mkdir()
+        os.mkfifo(fifo)
+
+        checks = []
+        for workers in ("1", "4"):
+            result = self.run_mado("ls", "-j", workers, "-format", "path")
+            checks.append(self.check_output(result, str(regular) + "\n"))
+        self.test(all(checks) and fifo.exists())
+
     def test_query_resource_limits(self):
         nested = "(" * 12000 + "untagged" + ")" * 12000
         result = self.run_mado("debug-ast", nested)

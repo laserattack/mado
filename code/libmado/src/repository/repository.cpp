@@ -552,12 +552,12 @@ mado::entry::Entry Repository::load_one(const std::filesystem::path &entry_dir,
 
     auto main_md = entry_dir / ENTRY_FILE;
 
+    if (!std::filesystem::is_regular_file(main_md))
+        throw Repository_Error("Missing regular file " + main_md.string());
+
     std::ifstream in(main_md);
-    if (!in) {
-        if (!std::filesystem::is_regular_file(main_md))
-            throw Repository_Error("Missing regular file " + main_md.string());
+    if (!in)
         throw std::runtime_error("Cannot open " + main_md.string());
-    }
 
     // Time comes from the directory name.
     std::string dir_name = entry_dir.filename().string();

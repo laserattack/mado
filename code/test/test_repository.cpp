@@ -459,6 +459,28 @@ static void test_find_skips_entry_without_main_md() {
     test(entries.size() == 1);
 }
 
+static void test_find_skips_non_regular_main_file() {
+    Temp_Dir tmp;
+    make_entry(tmp.path(), "20260101-120000", "- NAME: Keep\n");
+    const auto repo = Repository::open(tmp.path());
+    std::filesystem::create_directories(repo->root() / "20260102-120000" / ENTRY_FILE);
+
+    bool correct = true;
+    for (size_t workers : {size_t{1}, size_t{4}}) {
+        const auto entries = repo->find(nullptr, false, workers);
+        correct &= entries.size() == 1 && entries[0].name() == "Keep";
+    }
+
+    size_t visited = 0;
+    repo->for_each_matching(nullptr, [&](mado::entry::Entry entry) {
+        ++visited;
+        correct &= entry.name() == "Keep";
+        return true;
+    });
+
+    test(correct && visited == 1);
+}
+
 static void test_find_multiple_entries() {
     Temp_Dir tmp;
     make_entry(tmp.path(), "20260101-120000", "- NAME: first\n");
@@ -1871,6 +1893,7 @@ int main() {
         {"Find one entry", "single entry with fields", test_find_one_entry},
         {"Find skips non-timestamp dirs", "non-timestamp dirs ignored", test_find_skips_non_timestamp_dirs},
         {"Find skips entries without MAIN.md", "missing MAIN.md", test_find_skips_entry_without_main_md},
+        {"Find skips non-regular MAIN.md", "skip entry files that are directories", test_find_skips_non_regular_main_file},
         {"Find multiple entries", "3 entries", test_find_multiple_entries},
         {"Find filter name", "name = 'fix bug'", test_find_filter_name},
         {"Find filter status", "status = opened", test_find_filter_status},
