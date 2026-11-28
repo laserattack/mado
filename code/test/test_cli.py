@@ -130,13 +130,27 @@ class Cli_Tests(unittest.TestCase):
             checks.append(self.check_output(result, str(regular) + "\n"))
         self.test(all(checks) and fifo.exists())
 
+    def test_metadata_line_limit(self):
+        limit = 64 * 1024
+        entry = self.entry("20260101-000000", "")
+        entry.write_bytes(b"- NAME: " + b"x" * limit + b"\n")
+        checks = []
+        for workers in ("1", "4"):
+            for query in ("all", "body ~ x"):
+                result = self.run_mado("ls", "-j", workers, query)
+                message = f"Metadata line 1 exceeds {limit} bytes in {entry}"
+                checks.append(self.check_error(result, message))
+            removed = self.run_mado("rm", "-j", workers, "all")
+            checks.append(self.check_error(removed, "Metadata line 1 exceeds") and entry.is_file())
+        self.test(all(checks))
+
     def test_query_resource_limits(self):
         nested = "(" * 12000 + "untagged" + ")" * 12000
         result = self.run_mado("debug-ast", nested)
         self.test(result.returncode == 1 and "Query nesting exceeds 64" in result.stderr)
 
     def test_matching_resource_limits(self):
-        self.entry("20260101-000000", "- NAME: Large\n\n" + "a" * 1000000)
+        self.entry("20260101-000000", "- NAME: Large\n" + "\n" * 29 + "a" * 1000000)
         checks = []
         for jobs in ("1", "4"):
             for op in ("%~", "!%~"):

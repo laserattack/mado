@@ -51,8 +51,6 @@ constexpr std::string_view STATUS_PREFIX = "- STATUS:";
 
 constexpr std::string_view DEADLINE_PREFIX = "- DEADLINE:";
 
-constexpr int MAX_HEADER_LINES = 30;
-
 const size_t MAX_PRIORITY_DIGITS = std::to_string(mado::entry::MAX_PRIORITY).size();
 
 const std::string INVALID_SUFFIX_CHARS = std::string(INVALID_PATH_CHARS) + '.';
@@ -166,6 +164,26 @@ std::chrono::system_clock::time_point
 file_time_to_system_clock(std::filesystem::file_time_type ft) {
     return std::chrono::time_point_cast<std::chrono::system_clock::duration>(
         std::filesystem::file_time_type::clock::to_sys(ft));
+}
+
+bool read_header_line(std::istream &in, std::string &line,
+                      const std::filesystem::path &path, int line_number) {
+    line.clear();
+    char character;
+    while (in.get(character)) {
+        if (character == '\n')
+            return true;
+
+        // Allow the CR in CRLF without counting it toward the limit.
+        if (line.size() >= MAX_HEADER_LINE_BYTES &&
+            !(line.size() == MAX_HEADER_LINE_BYTES && character == '\r' && in.peek() == '\n'))
+            throw Metadata_Error("Metadata line " + std::to_string(line_number) + " exceeds " +
+                                 std::to_string(MAX_HEADER_LINE_BYTES) + " bytes in " + path.string());
+
+        line += character;
+    }
+
+    return !line.empty() && !in.bad();
 }
 
 std::string_view trim_view(std::string_view text) {
@@ -523,7 +541,13 @@ mado::entry::Entry Repository::create(
         throw std::runtime_error("Cannot write " + main_md.string());
     }
 
-    return load_one(entry_dir, false);
+    try {
+        return load_one(entry_dir, false);
+    } catch (const Metadata_Error &) {
+        std::filesystem::remove(main_md, ec);
+        std::filesystem::remove(entry_dir, ec);
+        throw;
+    }
 }
 
 // Loads one entry from MADO/<timestamp>/.
@@ -544,6 +568,7 @@ mado::entry::Entry Repository::create(
 //
 // Errors:
 //   - Repository_Error: MAIN.md is missing or is not a regular file.
+//   - Metadata_Error: a metadata header line exceeds MAX_HEADER_LINE_BYTES.
 //   - std::runtime_error: an I/O operation on MAIN.md failed.
 //   - Entry_Error: the directory name is not a valid timestamp.
 mado::entry::Entry Repository::load_one(const std::filesystem::path &entry_dir,
@@ -595,7 +620,13 @@ mado::entry::Entry Repository::load_one(const std::filesystem::path &entry_dir,
     bool has_priority = false;
     bool has_deadline = false;
 
-    while ((load_body || line_number < MAX_HEADER_LINES) && std::getline(in, line)) {
+    while (load_body || line_number < MAX_HEADER_LINES) {
+        const bool has_line = line_number < MAX_HEADER_LINES
+            ? read_header_line(in, line, e.path(), line_number + 1)
+            : static_cast<bool>(std::getline(in, line));
+        if (!has_line)
+            break;
+
         if (load_body) {
             body += line;
             if (!in.eof())
@@ -606,12 +637,6 @@ mado::entry::Entry Repository::load_one(const std::filesystem::path &entry_dir,
             continue;
 
         ++line_number;
-
-        if (has_name && has_tags && has_status && has_priority && has_deadline) {
-            if (load_body)
-                continue;
-            break;
-        }
 
         const auto header = trim_view(line);
         if (header.empty())

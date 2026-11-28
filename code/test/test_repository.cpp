@@ -208,6 +208,123 @@ static void test_remove_parallel_loading() {
          remaining.failed.empty() && repo.find(nullptr).empty());
 }
 
+static void test_header_line_limit_boundary() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const auto directory = make_entry(tmp.path(), "20260101-000000", "");
+    const std::string prefix = "- NAME: ";
+    const std::string name(MAX_HEADER_LINE_BYTES - prefix.size(), 'n');
+    bool correct = true;
+    for (const std::string ending : {"", "\n", "\r\n"}) {
+        const std::string content = prefix + name + ending;
+#ifdef _WIN32
+        const std::string expected_body = prefix + name + (ending.empty() ? "" : "\n");
+#else
+        const std::string &expected_body = content;
+#endif
+        std::ofstream(directory / ENTRY_FILE, std::ios::binary) << content;
+        for (bool load_body : {false, true}) {
+            for (size_t workers : {size_t{1}, size_t{4}}) {
+                const auto entries = repo.find(nullptr, load_body, workers);
+                correct &= entries.size() == 1 && entries[0].name() == name &&
+                           entries[0].body() == (load_body ? expected_body : "");
+            }
+        }
+    }
+
+    test(correct);
+}
+
+static void test_header_line_limit_errors() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const auto directory = make_entry(tmp.path(), "20260101-000000", "");
+    const auto main = directory / ENTRY_FILE;
+    const std::string complete_header = "- NAME: Example\n- TAGS: x\n- STATUS: open\n"
+                                        "- PRIORITY: 3\n- DEADLINE: 20260101\n";
+    bool correct = true;
+    for (const std::string &prefix : {std::string{}, std::string(MAX_HEADER_LINES - 1, '\n'),
+                                     complete_header}) {
+        const size_t line_number = std::count(prefix.begin(), prefix.end(), '\n') + 1;
+        for (const std::string &oversized : {std::string(MAX_HEADER_LINE_BYTES + 1, 'x'),
+                                            std::string(MAX_HEADER_LINE_BYTES, 'x') + "\rx"}) {
+            std::ofstream(main, std::ios::binary) << prefix << oversized << '\n';
+            const std::string message = "Metadata line " + std::to_string(line_number) + " exceeds " +
+                std::to_string(MAX_HEADER_LINE_BYTES) + " bytes in " + main.string();
+            for (bool load_body : {false, true}) {
+                for (size_t workers : {size_t{1}, size_t{4}}) {
+                    bool rejected = false;
+                    try {
+                        repo.find(nullptr, load_body, workers);
+                    } catch (const Metadata_Error &error) {
+                        rejected = error.what() == message;
+                    }
+                    correct &= rejected;
+                }
+            }
+        }
+    }
+
+    bool callback_called = false;
+    bool iteration_rejected = false;
+    try {
+        repo.for_each_matching(nullptr, [&](mado::entry::Entry) {
+            callback_called = true;
+            return true;
+        });
+    } catch (const Metadata_Error &) {
+        iteration_rejected = true;
+    }
+
+    bool removal_rejected = false;
+    try {
+        repo.remove(nullptr);
+    } catch (const Metadata_Error &) {
+        removal_rejected = true;
+    }
+
+    test(correct && iteration_rejected && !callback_called && removal_rejected &&
+         std::filesystem::is_regular_file(main));
+}
+
+static void test_body_lines_have_no_length_limit() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const std::string content = "- NAME: Example\n" + std::string(MAX_HEADER_LINES - 1, '\n') +
+        std::string(MAX_HEADER_LINE_BYTES * 2, 'x') + "needle";
+    make_entry(tmp.path(), "20260101-000000", content);
+    bool correct = true;
+    for (size_t workers : {size_t{1}, size_t{4}}) {
+        const auto metadata = repo.find(nullptr, false, workers);
+        const auto entries = repo.find(parse("body ~ needle").get(), false, workers);
+        correct &= metadata.size() == 1 && metadata[0].name() == "Example" &&
+                   metadata[0].body().empty() && entries.size() == 1 && entries[0].body() == content;
+    }
+
+    test(correct);
+}
+
+static void test_create_reports_oversized_metadata() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const auto templates = repo.root() / TEMPLATE_DIR_NAMES[0];
+    std::ofstream(templates / "large.md", std::ios::binary) << std::string(MAX_HEADER_LINE_BYTES + 1, 'x');
+    bool rejected = false;
+    try {
+        repo.create("-large", "large");
+    } catch (const Metadata_Error &error) {
+        rejected = std::string(error.what()).starts_with("Metadata line 1 exceeds ");
+    }
+
+    size_t remaining = 0;
+    for (const auto &directory : std::filesystem::directory_iterator(repo.root())) {
+        if (directory.path().filename().string().ends_with("-large"))
+            ++remaining;
+    }
+
+    test(rejected && remaining == 0 && std::filesystem::is_regular_file(templates / "large.md"));
+}
+
 static void test_header_views_keep_owned_values() {
     Temp_Dir tmp;
     const auto repo = Repository::init(tmp.path(), true);
@@ -1836,6 +1953,10 @@ static void test_create_rejects_nul_template_name() {
 
 int main() {
     std::vector<Test_Case> tests = {
+        {"Header line limit boundary", "accept exact byte limits with LF, CRLF or EOF", test_header_line_limit_boundary},
+        {"Header line limit errors", "reject oversized lines in all loading modes without deletion", test_header_line_limit_errors},
+        {"Body line lengths", "preserve unlimited lines after the metadata header", test_body_lines_have_no_length_limit},
+        {"Create oversized metadata", "report the header limit and clean up the new entry", test_create_reports_oversized_metadata},
         {"Header views", "retain owned metadata and original body after buffer reuse", test_header_views_keep_owned_values},
         {"Header null bytes", "keep byte-delimited tags and reject invalid priority", test_header_views_preserve_null_bytes},
         {"Find worker counts", "preserve filtering, order, and bodies across worker counts", test_find_worker_counts},

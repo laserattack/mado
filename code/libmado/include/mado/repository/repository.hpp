@@ -27,6 +27,21 @@ inline constexpr char MARKDOWN_EXTENSION[] = ".md";
 
 inline const std::string ENTRY_FILE = std::string("MAIN") + MARKDOWN_EXTENSION;
 
+/// Number of initial MAIN.md lines inspected for metadata.
+inline constexpr int MAX_HEADER_LINES = 30;
+
+/// Maximum bytes in each metadata header line, including prefixes and whitespace,
+/// excluding a trailing LF or CRLF. Later body lines have no length limit.
+inline constexpr size_t MAX_HEADER_LINE_BYTES = 64 * 1024;
+
+/// Reports a metadata header line exceeding MAX_HEADER_LINE_BYTES.
+class Metadata_Error : public std::runtime_error {
+  public:
+    /// Creates an error with the supplied diagnostic message.
+    explicit Metadata_Error(const std::string &message)
+        : std::runtime_error(message) {}
+};
+
 class Repository_Error : public std::runtime_error {
   public:
     /// Creates a repository error with the supplied diagnostic message.
@@ -76,7 +91,9 @@ class Repository {
     /// Loads entries matching the filter. Full MAIN.md text is read into
     /// Entry::body() when `load_body` is true or the filter contains a Body
     /// comparison, including nested comparisons; otherwise body() is empty.
-    /// Invalid entries are skipped.
+    /// Invalid entries are skipped, except oversized metadata header lines.
+    /// @throws Metadata_Error If any of the first MAX_HEADER_LINES lines exceeds
+    /// MAX_HEADER_LINE_BYTES, regardless of whether the body is loaded.
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
@@ -93,9 +110,11 @@ class Repository {
     /// Full MAIN.md text is read into
     /// Entry::body() when `load_body` is true or the filter contains a Body
     /// comparison, including nested comparisons; otherwise body() is empty.
-    /// Invalid entries are skipped.
+    /// Invalid entries are skipped, except oversized metadata header lines.
     /// @throws Repository_Error If `worker_count` is zero.
     /// @throws std::system_error If starting or joining a worker thread fails.
+    /// @throws Metadata_Error If any of the first MAX_HEADER_LINES lines exceeds
+    /// MAX_HEADER_LINE_BYTES, regardless of whether the body is loaded.
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
@@ -109,6 +128,8 @@ class Repository {
     /// are listed in `removed`; per-entry deletion failures are listed in
     /// `failed` with their OS error. Matching entries are loaded before any
     /// deletion occurs.
+    /// @throws Metadata_Error If any of the first MAX_HEADER_LINES lines exceeds
+    /// MAX_HEADER_LINE_BYTES, regardless of whether the body is loaded.
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
@@ -124,6 +145,8 @@ class Repository {
     /// deletion remains sequential.
     /// @throws Repository_Error If `worker_count` is zero.
     /// @throws std::system_error If starting or joining a worker thread fails.
+    /// @throws Metadata_Error If any of the first MAX_HEADER_LINES lines exceeds
+    /// MAX_HEADER_LINE_BYTES, regardless of whether the body is loaded.
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
@@ -139,6 +162,8 @@ class Repository {
     /// are listed in `failed` with their OS error. Matching entries are loaded
     /// before any deletion occurs.
     /// @throws Any exception thrown by `should_remove`.
+    /// @throws Metadata_Error If any of the first MAX_HEADER_LINES lines exceeds
+    /// MAX_HEADER_LINE_BYTES, regardless of whether the body is loaded.
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
@@ -159,6 +184,8 @@ class Repository {
     /// @throws Repository_Error If `worker_count` is zero.
     /// @throws std::system_error If starting or joining a worker thread fails.
     /// @throws Any exception thrown by `should_remove`.
+    /// @throws Metadata_Error If any of the first MAX_HEADER_LINES lines exceeds
+    /// MAX_HEADER_LINE_BYTES, regardless of whether the body is loaded.
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
@@ -177,6 +204,8 @@ class Repository {
     /// @throws Repository_Error If the suffix or template name is invalid,
     /// the requested template is unavailable, the entry path already exists,
     /// or the entry file is missing or non-regular when loaded.
+    /// @throws Metadata_Error If a written entry exceeds the metadata header line
+    /// limit when loaded. Cleanup of its new file and directory is attempted.
     /// @throws mado::entry::Entry_Error If the entry's creation or modification
     /// timestamp is invalid when loaded.
     /// @throws std::runtime_error If reading or converting the current time fails,
@@ -189,10 +218,12 @@ class Repository {
     /// Calls `action` with each matching entry by value, stopping if it returns
     /// false. Full MAIN.md text is loaded when `load_body` is true or the filter
     /// contains a Body comparison; otherwise body() is empty.
-    /// Invalid entries are skipped.
+    /// Invalid entries are skipped, except oversized metadata header lines.
     /// If `action` throws Repository_Error
     /// or mado::entry::Entry_Error, iteration continues with the next entry.
     /// @throws std::bad_function_call If `action` is empty and an entry matches.
+    /// @throws Metadata_Error If any of the first MAX_HEADER_LINES lines exceeds
+    /// MAX_HEADER_LINE_BYTES, regardless of whether the body is loaded.
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
     /// @throws std::bad_variant_access If an Any comparison has neither
     /// a numeric nor a string value.
