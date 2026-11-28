@@ -13,6 +13,11 @@ bool equals_ignore_case(const std::string &str1, const std::string &str2);
 /// passed through unchanged.
 std::string utf8_tolower(const std::string &str);
 
+/// Returns true if `str` is well-formed UTF-8, including an empty string or
+/// embedded null bytes. Rejects truncated sequences, overlong encodings,
+/// surrogate codepoints, and values above the Unicode range. Does not throw.
+bool is_valid_utf8(const std::string &str);
+
 /// Returns whether `c` is an ASCII digit (`0` through `9`).
 bool is_digit(char c);
 

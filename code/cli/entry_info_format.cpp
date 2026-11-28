@@ -1,11 +1,13 @@
 #include "entry_info_format.hpp"
 
 #include <mado/common/fuzzy_match.hpp>
+#include <mado/common/text_utils.hpp>
 
 #include <format>
 #include <memory>
 #include <optional>
 #include <ostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -13,6 +15,9 @@ namespace cli {
 
 // Writes a JSON string literal to os.
 void print_json_string(const std::string &str, std::ostream &os) {
+    if (!mado::common::is_valid_utf8(str))
+        throw mado::entry::Entry_Error("Invalid UTF-8 in JSON output");
+
     constexpr unsigned char JSON_CONTROL_LIMIT = 0x20;
     os << '"';
     for (char c : str) {
@@ -86,8 +91,9 @@ class Path_Entry_Info_Formatter : public Entry_Info_Formatter {
 
 class Jsonl_Entry_Info_Formatter : public Entry_Info_Formatter {
   public:
-    void write(const mado::entry::Entry &e, std::ostream &os,
+    void write(const mado::entry::Entry &e, std::ostream &output,
                const Hidden_Entry_Fields &hidden) const override {
+        std::ostringstream os;
         os << "{";
 
         bool has_any = false;
@@ -100,7 +106,8 @@ class Jsonl_Entry_Info_Formatter : public Entry_Info_Formatter {
         if (!hidden.path) {
             sep();
             os << "\"path\":";
-            print_json_string(e.path().string(), os);
+            const auto path = e.path().u8string();
+            print_json_string(std::string(path.begin(), path.end()), os);
         }
 
         if (!hidden.time) {
@@ -152,6 +159,7 @@ class Jsonl_Entry_Info_Formatter : public Entry_Info_Formatter {
         }
 
         os << "}\n";
+        output << os.str();
     }
 };
 

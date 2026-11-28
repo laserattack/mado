@@ -2,6 +2,7 @@
 
 #include <utf8proc/utf8proc.h>
 
+#include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <string>
@@ -61,6 +62,24 @@ bool equals_ignore_case(const std::string &str1, const std::string &str2) {
         if (std::tolower(static_cast<unsigned char>(str1[i])) !=
             std::tolower(static_cast<unsigned char>(str2[i])))
             return false;
+    }
+
+    return true;
+}
+
+bool is_valid_utf8(const std::string &str) {
+    constexpr size_t MAX_CODEPOINT_BYTES = 4;
+    size_t offset = 0;
+    while (offset < str.size()) {
+        utf8proc_int32_t codepoint = 0;
+        const auto length = utf8proc_iterate(
+            reinterpret_cast<const utf8proc_uint8_t *>(str.data() + offset),
+            static_cast<utf8proc_ssize_t>(std::min(str.size() - offset, MAX_CODEPOINT_BYTES)),
+            &codepoint);
+        if (length < 0)
+            return false;
+
+        offset += static_cast<size_t>(length);
     }
 
     return true;

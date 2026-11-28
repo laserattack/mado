@@ -10,6 +10,7 @@
 namespace cli {
 
 /// Writes `str` as a JSON string literal to `os`, escaping JSON special bytes.
+/// @throws mado::entry::Entry_Error If `str` is not UTF-8; nothing is written.
 void print_json_string(const std::string &str, std::ostream &os);
 
 enum class Entry_Info_Format {
@@ -37,7 +38,10 @@ class Entry_Info_Formatter {
     virtual ~Entry_Info_Formatter() = default;
 
     /// Writes one entry in the formatter's representation, omitting fields
-    /// marked true in `hidden`.
+    /// marked true in `hidden`. JSONL validates and buffers each record before
+    /// writing it; paths in JSONL are encoded as UTF-8.
+    /// @throws mado::entry::Entry_Error If a visible JSONL field is not UTF-8;
+    /// the failing record is not written. Previously written records remain.
     virtual void write(const mado::entry::Entry &e, std::ostream &os,
                        const Hidden_Entry_Fields &hidden = {}) const = 0;
 };

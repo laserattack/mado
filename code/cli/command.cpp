@@ -18,6 +18,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -490,7 +491,9 @@ class Info_Command : public Command {
         }
 
         auto &out = std::cout;
-        const auto main_dir = repo->root().string();
+        const auto utf8_main_dir = repo->root().u8string();
+        const auto main_dir = *format == Entry_Info_Format::Jsonl
+            ? std::string(utf8_main_dir.begin(), utf8_main_dir.end()) : repo->root().string();
         if (dir_only) {
             if (*format == Entry_Info_Format::Jsonl)
                 print_json_string(main_dir, out);
@@ -512,32 +515,34 @@ class Info_Command : public Command {
         }
 
         if (*format == Entry_Info_Format::Jsonl) {
+            std::ostringstream json;
             auto write_counts = [&](const auto &counts, auto write_key) {
-                out << '{';
+                json << '{';
                 const char *separator = "";
                 for (const auto &[key, count] : counts) {
-                    out << separator;
+                    json << separator;
                     write_key(key);
-                    out << ':' << count;
+                    json << ':' << count;
                     separator = ",";
                 }
-                out << '}';
+                json << '}';
             };
-            auto write_string_key = [&](const std::string &key) { print_json_string(key, out); };
+            auto write_string_key = [&](const std::string &key) { print_json_string(key, json); };
 
-            out << "{\"main_dir\":";
-            print_json_string(main_dir, out);
-            out << ",\"entries_count\":" << entries.size()
+            json << "{\"main_dir\":";
+            print_json_string(main_dir, json);
+            json << ",\"entries_count\":" << entries.size()
                 << ",\"statuses_count\":" << statuses.size()
                 << ",\"tags_count\":" << tags.size()
                 << ",\"priorities_count\":" << priorities.size()
                 << ",\"statuses\":";
             write_counts(statuses, write_string_key);
-            out << ",\"tags\":";
+            json << ",\"tags\":";
             write_counts(tags, write_string_key);
-            out << ",\"priorities\":";
-            write_counts(priorities, [&](uint16_t key) { out << '"' << key << '"'; });
-            out << "}\n";
+            json << ",\"priorities\":";
+            write_counts(priorities, [&](uint16_t key) { json << '"' << key << '"'; });
+            json << "}\n";
+            out << json.str();
         } else {
             auto write_counts = [&](const char *label, const auto &counts) {
                 out << label << " (" << counts.size() << "):\n";

@@ -125,6 +125,27 @@ static void test_trim() {
     test(correct);
 }
 
+static void test_validate_utf8() {
+    bool correct = is_valid_utf8("") && is_valid_utf8("ASCII Я é € 😀") &&
+                   is_valid_utf8(std::string("a\0b", 3));
+    for (unsigned first = 0; first <= 255; ++first) {
+        correct &= is_valid_utf8(std::string(1, static_cast<char>(first))) == (first < 128);
+        for (unsigned second = 0; second <= 255; ++second) {
+            const std::string text{static_cast<char>(first), static_cast<char>(second)};
+            const bool expected = (first < 128 && second < 128) ||
+                (first >= 0xc2 && first <= 0xdf && second >= 0x80 && second <= 0xbf);
+            correct &= is_valid_utf8(text) == expected;
+        }
+    }
+
+    for (const std::string invalid : {"\xc0\x80", "\xe0\x80\x80", "\xed\xa0\x80",
+                                     "\xf0\x80\x80\x80", "\xf4\x90\x80\x80",
+                                     "\xf5\x80\x80\x80", "\xe2\x82", "\xf0\x90\x80"})
+        correct &= !is_valid_utf8(invalid) && !is_valid_utf8("a" + invalid + "Я");
+
+    test(correct);
+}
+
 static void test_lowercase_invalid_utf8() {
     bool correct = true;
     for (const std::string &invalid : {std::string("\xff"), std::string("\xc3"),
@@ -298,6 +319,7 @@ int main() {
         {"Long glob patterns", "grow command storage and backtrack through wildcards", test_glob_long_patterns},
         {"Glob syntax errors", "error types, byte positions and failed wrapper matching", test_glob_syntax_errors},
         {"Trim", "empty, whitespace, padded and unchanged strings", test_trim},
+        {"Validate UTF-8", "validate Unicode boundaries and exhaustive one- and two-byte strings", test_validate_utf8},
         {"Invalid UTF-8", "preserve malformed bytes while lowercasing adjacent text", test_lowercase_invalid_utf8},
         {"Timestamps", "calendar boundaries, digit fields and separators", test_timestamp_validation},
     };

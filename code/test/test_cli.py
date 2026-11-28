@@ -1,3 +1,4 @@
+import errno
 import json
 import locale
 import os
@@ -618,6 +619,82 @@ class Cli_Tests(unittest.TestCase):
                       for field, actual in zip(FIELDS, hidden)) and
                   self.check_output(only, '{"name":"Example","tags":["bug"]}\n') and
                   self.check_output(self.run_mado("ls", "-format", "jsonl", "-only-hidden"), "{}\n"))
+
+    def test_jsonl_rejects_invalid_utf8_metadata(self):
+        entry = self.entry("20260101-000000", "")
+        malformed = (b"\xff", b"\x80", b"\xc0\x80", b"\xe0\x80\x80", b"\xed\xa0\x80",
+                     b"\xf4\x90\x80\x80", b"\xe2\x82", b"\xf0\x90\x80", b"\xe2x\xa1")
+        checks = []
+        for field in (b"NAME", b"STATUS", b"TAGS"):
+            for value in malformed:
+                entry.write_bytes(b"- " + field + b": before" + value + b"after\n")
+                result = self.run_mado("ls", "-format", "jsonl")
+                checks.append(self.check_error(result, "Invalid UTF-8 in JSON output"))
+                hidden = self.run_mado("ls", "-format", "jsonl", "-hide-" + field.decode().lower())
+                checks.append(hidden.returncode == 0 and hidden.stderr == "" and
+                              field.decode().lower() not in json.loads(hidden.stdout))
+                if field != b"NAME":
+                    info = self.run_mado("info", "-format", "jsonl")
+                    checks.append(self.check_error(info, "Invalid UTF-8 in JSON output"))
+        self.test(all(checks))
+
+    def test_jsonl_keeps_complete_records_before_invalid_entry(self):
+        valid = self.entry("20260101-000000", "- NAME: Я é € 😀\n")
+        invalid = self.entry("20260102-000000", "")
+        invalid.write_bytes(b"- NAME: broken\xff\n")
+        result = subprocess.run([str(MADO), "ls", "-format", "jsonl", "-sort", "+time"],
+                                cwd=self.work, capture_output=True, timeout=10)
+        rows = [json.loads(line) for line in result.stdout.decode("utf-8", errors="strict").splitlines()]
+        self.test(result.returncode == 1 and b"Invalid UTF-8" in result.stderr and
+                  result.stdout.endswith(b"\n") and len(rows) == 1 and
+                  rows[0]["name"] == "Я é € 😀" and rows[0]["path"] == str(valid))
+
+    @unittest.skipIf(os.name == "nt", "POSIX byte paths required")
+    def test_jsonl_rejects_invalid_utf8_path(self):
+        parent = os.fsencode(self.repo) + b"/20260101-000000 invalid-\xff"
+        try:
+            os.makedirs(parent)
+        except OSError as error:
+            if error.errno in (errno.EPERM, errno.EINVAL, errno.EILSEQ, errno.ENOTSUP):
+                self.skipTest("filesystem does not support non-UTF-8 paths")
+            raise
+        with open(parent + b"/MAIN.md", "wb") as entry:
+            entry.write(b"- NAME: Good\n")
+        result = self.run_mado("ls", "-format", "jsonl")
+        hidden = self.run_mado("ls", "-format", "jsonl", "-hide-path")
+        self.test(self.check_error(result, "Invalid UTF-8 in JSON output") and
+                  hidden.returncode == 0 and hidden.stderr == "" and
+                  "path" not in json.loads(hidden.stdout) and json.loads(hidden.stdout)["name"] == "Good")
+
+    def test_jsonl_unicode_paths(self):
+        work = self.work / "日本😀"
+        work.mkdir()
+        entry = work / "MADO" / "20260101-000000" / "MAIN.md"
+        entry.parent.mkdir(parents=True)
+        entry.write_text("- NAME: é Я € 😀\n", encoding="utf-8")
+        checks = []
+        for args in (("ls", "-format", "jsonl"), ("info", "-format", "jsonl"),
+                     ("info", "-format", "jsonl", "-only-dir")):
+            result = subprocess.run([str(MADO), *args], cwd=work,
+                                    capture_output=True, timeout=10)
+            value = json.loads(result.stdout.decode("utf-8", errors="strict"))
+            actual = value if isinstance(value, str) else value["path" if args[0] == "ls" else "main_dir"]
+            expected = str(entry if args[0] == "ls" else work / "MADO")
+            checks.append(result.returncode == 0 and result.stderr == b"" and actual == expected)
+        self.test(all(checks))
+
+    @unittest.skipIf(os.name == "nt", "POSIX byte paths required")
+    def test_info_jsonl_rejects_invalid_utf8_repository_path(self):
+        work = os.fsencode(self.work) + b"/invalid-\xff"
+        try:
+            os.makedirs(work + b"/MADO")
+        except OSError as error:
+            if error.errno in (errno.EPERM, errno.EINVAL, errno.EILSEQ, errno.ENOTSUP):
+                self.skipTest("filesystem does not support non-UTF-8 paths")
+            raise
+        results = [self.run_mado("info", "-format", "jsonl", *args, cwd=work)
+                   for args in ((), ("-only-dir",))]
+        self.test(all(self.check_error(result, "Invalid UTF-8 in JSON output") for result in results))
 
     def test_ls_json_escapes_tab_in_name(self):
         name = "first\tsecond"

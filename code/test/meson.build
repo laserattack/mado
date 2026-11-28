@@ -43,6 +43,14 @@ test_cli_sort_exe = executable('test_cli_sort',
                                cpp_args: ['-DMADO_TEST_ROOT="@0@"'.format(meson.project_source_root())],
                                dependencies: libmado_dep)
 
+test_cli_format_exe = executable('test_cli_format',
+                                 [
+                                   'test_utils.cpp',
+                                   'test_cli_format.cpp',
+                                   '../cli/entry_info_format.cpp',
+                                 ],
+                                 dependencies: libmado_dep)
+
 test('common', test_common_exe)
 test('entry', test_entry_exe)
 test('query', test_query_exe)
@@ -51,6 +59,7 @@ test('query_print', import('python').find_installation(),
 test('interpreter', test_interpreter_exe)
 test('repository', test_repository_exe)
 test('cli_sort', test_cli_sort_exe)
+test('cli_format', test_cli_format_exe)
 test('cli', import('python').find_installation(),
      args: [files('test_cli.py'), cli_exe, meson.project_source_root()],
      timeout: 120)
