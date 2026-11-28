@@ -3,6 +3,7 @@ import locale
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -73,6 +74,47 @@ class Cli_Tests(unittest.TestCase):
                 checks.append(self.check_error(result, str(self.repo)) and
                               "Permission denied" in result.stderr)
         self.test(all(checks) and entry.read_text(encoding="utf-8") == "- NAME: Keep\n")
+
+    @unittest.skipIf(os.name == "nt", "POSIX file-size limits required")
+    def test_stdout_full_receiver(self):
+        import resource
+
+        self.entry("20260101-000000", "- NAME: Example\n")
+
+        def limit_output_file():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+
+        checks = []
+        for args in (("version",), ("ls", "-format", "jsonl"), ("debug-ast", "all")):
+            with (self.work / "output").open("wb") as output:
+                result = subprocess.run(
+                    [str(MADO), *args], cwd=self.work, stdout=output,
+                    stderr=subprocess.PIPE, text=True, timeout=10,
+                    preexec_fn=limit_output_file,
+                )
+            checks.append(result.returncode == 1 and
+                          "Cannot write standard output" in result.stderr and
+                          (self.work / "output").stat().st_size == 0)
+        self.test(all(checks))
+
+    def test_stdout_closed_pipe(self):
+        self.entry("20260101-000000", "- NAME: Example\n")
+        checks = []
+        for args in (("version",), ("ls", "-format", "jsonl"), ("debug-ast", "all")):
+            read_fd, write_fd = os.pipe()
+            os.close(read_fd)
+            try:
+                result = subprocess.run(
+                    [str(MADO), *args], cwd=self.work, stdout=write_fd,
+                    stderr=subprocess.PIPE, text=True, timeout=10,
+                )
+            finally:
+                os.close(write_fd)
+            reported = result.returncode == 1 and "Cannot write standard output" in result.stderr
+            signaled = os.name != "nt" and result.returncode == -signal.SIGPIPE
+            checks.append(reported or signaled)
+        self.test(all(checks))
 
     def test_query_resource_limits(self):
         nested = "(" * 12000 + "untagged" + ")" * 12000

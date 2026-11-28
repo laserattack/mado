@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <iostream>
 #include <stdexcept>
 #include <string>
 
@@ -51,7 +52,16 @@ int main(int argc, char **argv) {
     }
 
     try {
-        return cmd->run(program_name, argc - 1, argv + 1) ? 0 : 1;
+        const bool success = cmd->run(program_name, argc - 1, argv + 1);
+
+        std::cout.flush();
+        const int flush_result = std::fflush(stdout);
+        if (!std::cout || flush_result == EOF || std::ferror(stdout)) {
+            fprintf(stderr, "Cannot write standard output\n");
+            return 1;
+        }
+
+        return success ? 0 : 1;
     } catch (const std::runtime_error &e) {
         fprintf(stderr, "%s\n", e.what());
         return 1;
