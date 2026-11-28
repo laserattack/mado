@@ -208,6 +208,29 @@ static void test_remove_parallel_loading() {
          remaining.failed.empty() && repo.find(nullptr).empty());
 }
 
+#ifndef _WIN32
+static void test_opened_file_mtime_preserves_clock_precision() {
+    Temp_Dir tmp;
+    const auto directory = make_entry(tmp.path(), "20260101-000000", "- NAME: Original\n");
+    const auto repo = Repository::open(tmp.path());
+    const bool preserves_nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::system_clock::duration(1)) <= std::chrono::nanoseconds(1);
+    bool correct = true;
+    for (int64_t offset : {int64_t{-1}, int64_t{-1000000001}}) {
+        const auto time = std::chrono::sys_time<std::chrono::nanoseconds>(std::chrono::nanoseconds(offset));
+        std::filesystem::last_write_time(directory / ENTRY_FILE,
+                                        std::filesystem::file_time_type::clock::from_sys(time));
+        const std::string expected = offset == -1
+            ? (preserves_nanoseconds ? "19691231-235959" : "19700101-000000")
+            : (preserves_nanoseconds ? "19691231-235958" : "19691231-235959");
+        const auto entries = repo->find(nullptr);
+        correct &= entries.size() == 1 && entries[0].mtime() == expected;
+    }
+
+    test(correct);
+}
+#endif
+
 static void test_header_line_limit_boundary() {
     Temp_Dir tmp;
     const auto repo = Repository::init(tmp.path(), true);
@@ -1953,6 +1976,9 @@ static void test_create_rejects_nul_template_name() {
 
 int main() {
     std::vector<Test_Case> tests = {
+#ifndef _WIN32
+        {"Opened file mtime", "preserve pre-epoch timestamp rounding to clock precision", test_opened_file_mtime_preserves_clock_precision},
+#endif
         {"Header line limit boundary", "accept exact byte limits with LF, CRLF or EOF", test_header_line_limit_boundary},
         {"Header line limit errors", "reject oversized lines in all loading modes without deletion", test_header_line_limit_errors},
         {"Body line lengths", "preserve unlimited lines after the metadata header", test_body_lines_have_no_length_limit},

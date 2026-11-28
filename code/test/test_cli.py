@@ -13,6 +13,7 @@ import unittest
 
 MADO = Path(sys.argv.pop(1)).resolve()
 PROJECT = Path(sys.argv.pop(1)).resolve()
+ENTRY_FILE_INTERPOSE = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else None
 TASK = "- NAME:\n- PRIORITY:\n- TAGS:\n- STATUS:\n- DEADLINE:\n"
 NOTE = "- NAME:\n- TAGS:\n"
 FIELDS = ("path", "time", "mtime", "name", "priority", "deadline", "status", "tags")
@@ -26,11 +27,12 @@ class Cli_Tests(unittest.TestCase):
         self.work.mkdir()
         self.repo = self.work / "MADO"
 
-    def run_mado(self, *args, cwd=None, input=None):
+    def run_mado(self, *args, cwd=None, input=None, env=None):
         return subprocess.run(
             [str(MADO), *args],
             cwd=self.work if cwd is None else cwd,
             input=input,
+            env=env,
             capture_output=True,
             text=True,
             encoding=locale.getpreferredencoding(False),
@@ -142,6 +144,61 @@ class Cli_Tests(unittest.TestCase):
                 checks.append(self.check_error(result, message))
             removed = self.run_mado("rm", "-j", workers, "all")
             checks.append(self.check_error(removed, "Metadata line 1 exceeds") and entry.is_file())
+        self.test(all(checks))
+
+    def entry_substitution_environment(self, entry, mode):
+        environment = os.environ.copy()
+        loader = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
+        environment[loader] = str(ENTRY_FILE_INTERPOSE) + (
+            ":" + environment[loader] if environment.get(loader) else "")
+        environment["MADO_TEST_ENTRY_PATH"] = str(entry)
+        environment["MADO_TEST_ENTRY_MODE"] = mode
+        return environment
+
+    @unittest.skipUnless(ENTRY_FILE_INTERPOSE, "POSIX open interposition required")
+    def test_entry_type_substitution_before_open(self):
+        entry = self.entry("20260101-000000", "- NAME: Original\n")
+        checks = []
+        for mode in ("fifo", "directory", "missing"):
+            for workers in ("1", "4"):
+                result = self.run_mado("ls", "-j", workers, "-format", "jsonl",
+                                       env=self.entry_substitution_environment(entry, mode))
+                checks.append(self.check_output(result, ""))
+                if entry.is_dir():
+                    entry.rmdir()
+                elif entry.exists():
+                    entry.unlink()
+                entry.write_text("- NAME: Original\n", encoding="utf-8")
+        self.test(all(checks))
+
+    @unittest.skipUnless(ENTRY_FILE_INTERPOSE, "POSIX open interposition required")
+    def test_entry_open_error_reports_os_reason(self):
+        entry = self.entry("20260101-000000", "- NAME: Original\n")
+        result = self.run_mado("ls", env=self.entry_substitution_environment(entry, "denied"))
+        self.test(self.check_error(result, "Cannot open " + str(entry)) and
+                  "Permission denied" in result.stderr and entry.is_file())
+
+    @unittest.skipUnless(ENTRY_FILE_INTERPOSE, "POSIX open interposition required")
+    def test_entry_contents_and_mtime_use_opened_file(self):
+        entry = self.entry("20260101-000000", "- NAME: Original\n\noriginal body\n")
+        replacement = self.work / "replacement"
+        checks = []
+        for mode in ("replace", "unlink"):
+            for workers in ("1", "4"):
+                entry.write_text("- NAME: Original\n\noriginal body\n", encoding="utf-8")
+                os.utime(entry, (1767225600, 1767225600))
+                replacement.write_text("- NAME: Replacement\n", encoding="utf-8")
+                os.utime(replacement, (1767312000, 1767312000))
+                environment = self.entry_substitution_environment(entry, mode)
+                environment["MADO_TEST_ENTRY_REPLACEMENT"] = str(replacement)
+                result = self.run_mado("ls", "-j", workers, "-format", "jsonl",
+                                       "body ~ 'original body'", env=environment)
+                row = json.loads(result.stdout)
+                checks.append(result.returncode == 0 and result.stderr == "" and
+                              row["name"] == "Original" and row["mtime"] == "20260101-000000" and
+                              row["path"] == str(entry) and
+                              (entry.read_text(encoding="utf-8") == "- NAME: Replacement\n"
+                               if mode == "replace" else not entry.exists()))
         self.test(all(checks))
 
     def test_query_resource_limits(self):

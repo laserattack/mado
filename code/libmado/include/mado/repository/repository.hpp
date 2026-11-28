@@ -91,6 +91,9 @@ class Repository {
     /// Loads entries matching the filter. Full MAIN.md text is read into
     /// Entry::body() when `load_body` is true or the filter contains a Body
     /// comparison, including nested comparisons; otherwise body() is empty.
+    /// Each entry's type, mtime and contents come from the same opened file
+    /// object, even if its path is replaced. Concurrent writes to that object
+    /// are not isolated from reads.
     /// Invalid entries are skipped, except oversized metadata header lines.
     /// @throws Metadata_Error If any of the first MAX_HEADER_LINES lines exceeds
     /// MAX_HEADER_LINE_BYTES, regardless of whether the body is loaded.
@@ -110,6 +113,9 @@ class Repository {
     /// Full MAIN.md text is read into
     /// Entry::body() when `load_body` is true or the filter contains a Body
     /// comparison, including nested comparisons; otherwise body() is empty.
+    /// Each entry's type, mtime and contents come from the same opened file
+    /// object, even if its path is replaced. Concurrent writes to that object
+    /// are not isolated from reads.
     /// Invalid entries are skipped, except oversized metadata header lines.
     /// @throws Repository_Error If `worker_count` is zero.
     /// @throws std::system_error If starting or joining a worker thread fails.
@@ -218,6 +224,9 @@ class Repository {
     /// Calls `action` with each matching entry by value, stopping if it returns
     /// false. Full MAIN.md text is loaded when `load_body` is true or the filter
     /// contains a Body comparison; otherwise body() is empty.
+    /// Each entry's type, mtime and contents come from the same opened file
+    /// object, even if its path is replaced. Concurrent writes to that object
+    /// are not isolated from reads.
     /// Invalid entries are skipped, except oversized metadata header lines.
     /// If `action` throws Repository_Error
     /// or mado::entry::Entry_Error, iteration continues with the next entry.

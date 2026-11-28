@@ -6,21 +6,25 @@
 #include <mado/interpreter/interpreter.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <fstream>
 #include <iomanip>
 #include <iterator>
 #include <latch>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <streambuf>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -31,6 +35,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace mado::repository {
@@ -160,11 +170,113 @@ void write_default_template(const std::filesystem::path &path, const std::string
     std::filesystem::remove(temporary_dir, error);
 }
 
-std::chrono::system_clock::time_point
-file_time_to_system_clock(std::filesystem::file_time_type ft) {
-    return std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-        std::filesystem::file_time_type::clock::to_sys(ft));
-}
+// Owns the checked file object and buffers reads without reopening its path.
+class Entry_File : public std::streambuf {
+  public:
+    explicit Entry_File(const std::filesystem::path &path) : path_(path) {
+        if (!std::filesystem::is_regular_file(path_))
+            throw Repository_Error("Missing regular file " + path_.string());
+
+#ifdef _WIN32
+        const int descriptor = _wopen(path_.c_str(), _O_RDONLY | _O_TEXT | _O_NOINHERIT);
+#else
+        // A FIFO substituted after the preliminary check must not block open().
+        const int descriptor = ::open(path_.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+#endif
+        if (descriptor < 0) {
+            const int error = errno;
+            if (error == ENOENT || error == ENOTDIR)
+                throw Repository_Error("Missing regular file " + path_.string());
+            fail("Cannot open", std::error_code(error, std::generic_category()));
+        }
+
+#ifdef _WIN32
+        file_.reset(_fdopen(descriptor, "r"));
+#else
+        file_.reset(fdopen(descriptor, "r"));
+#endif
+        if (!file_) {
+            const int error = errno;
+#ifdef _WIN32
+            _close(descriptor);
+#else
+            ::close(descriptor);
+#endif
+            fail("Cannot open stream for", std::error_code(error, std::generic_category()));
+        }
+
+#ifdef _WIN32
+        const auto handle = reinterpret_cast<HANDLE>(_get_osfhandle(descriptor));
+        SetLastError(ERROR_SUCCESS);
+        const DWORD type = GetFileType(handle);
+        const DWORD type_error = GetLastError();
+        if (type == FILE_TYPE_UNKNOWN && type_error != ERROR_SUCCESS)
+            fail("Cannot inspect", std::error_code(type_error, std::system_category()));
+        if (type != FILE_TYPE_DISK)
+            throw Repository_Error("Missing regular file " + path_.string());
+
+        BY_HANDLE_FILE_INFORMATION information{};
+        if (!GetFileInformationByHandle(handle, &information))
+            fail("Cannot stat", std::error_code(GetLastError(), std::system_category()));
+        if (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            throw Repository_Error("Missing regular file " + path_.string());
+
+        constexpr uint64_t WINDOWS_TICKS_PER_SECOND = 10000000;
+        constexpr int64_t WINDOWS_EPOCH_SECONDS = 11644473600;
+        const uint64_t ticks = (uint64_t{information.ftLastWriteTime.dwHighDateTime} << 32) |
+                              information.ftLastWriteTime.dwLowDateTime;
+        mtime_ = static_cast<std::time_t>(static_cast<int64_t>(ticks / WINDOWS_TICKS_PER_SECOND) -
+                                          WINDOWS_EPOCH_SECONDS);
+#else
+        struct stat information{};
+        if (fstat(descriptor, &information) != 0)
+            fail("Cannot stat", std::error_code(errno, std::generic_category()));
+        if (!S_ISREG(information.st_mode))
+            throw Repository_Error("Missing regular file " + path_.string());
+
+        mtime_ = information.st_mtime;
+#ifdef __APPLE__
+        const auto nanoseconds = std::chrono::nanoseconds(information.st_mtimespec.tv_nsec);
+#else
+        const auto nanoseconds = std::chrono::nanoseconds(information.st_mtim.tv_nsec);
+#endif
+        // Preserve the previous system_clock truncation before flooring seconds:
+        // on a microsecond clock, -1 ns was represented as the Unix epoch.
+        const auto until_next_second = std::chrono::seconds(1) - nanoseconds;
+        if (mtime_ < 0 && std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                              until_next_second) == std::chrono::system_clock::duration::zero())
+            ++mtime_;
+#endif
+    }
+
+    Entry_File(const Entry_File &) = delete;
+    Entry_File &operator=(const Entry_File &) = delete;
+
+    std::time_t mtime() const { return mtime_; }
+
+  protected:
+    int_type underflow() override {
+        const auto count = std::fread(buffer_.data(), 1, buffer_.size(), file_.get());
+        if (std::ferror(file_.get()))
+            fail("Cannot read", std::error_code(errno ? errno : EIO, std::generic_category()));
+        if (count == 0)
+            return traits_type::eof();
+
+        setg(buffer_.data(), buffer_.data(), buffer_.data() + count);
+        return traits_type::to_int_type(*gptr());
+    }
+
+  private:
+    [[noreturn]] void fail(const char *operation, const std::error_code &error) const {
+        throw std::runtime_error(std::string(operation) + " " + path_.string() + ": " + error.message());
+    }
+
+    static constexpr size_t BUFFER_BYTES = 8192;
+    std::filesystem::path path_;
+    std::unique_ptr<FILE, decltype(&std::fclose)> file_{nullptr, &std::fclose};
+    std::array<char, BUFFER_BYTES> buffer_{};
+    std::time_t mtime_{};
+};
 
 bool read_header_line(std::istream &in, std::string &line,
                       const std::filesystem::path &path, int line_number) {
@@ -577,12 +689,9 @@ mado::entry::Entry Repository::load_one(const std::filesystem::path &entry_dir,
 
     auto main_md = entry_dir / ENTRY_FILE;
 
-    if (!std::filesystem::is_regular_file(main_md))
-        throw Repository_Error("Missing regular file " + main_md.string());
-
-    std::ifstream in(main_md);
-    if (!in)
-        throw std::runtime_error("Cannot open " + main_md.string());
+    Entry_File file(main_md);
+    std::istream in(&file);
+    in.exceptions(std::ios::badbit);
 
     // Time comes from the directory name.
     std::string dir_name = entry_dir.filename().string();
@@ -597,16 +706,8 @@ mado::entry::Entry Repository::load_one(const std::filesystem::path &entry_dir,
 
     e.set_time(dir_name); // exception if not valid timestamp
 
-    // mtime comes from the MAIN.md modification time.
-    std::error_code ec;
-    auto ftime = std::filesystem::last_write_time(main_md, ec);
-    if (ec)
-        throw std::runtime_error("Cannot stat " + main_md.string() + ": " + ec.message());
-
-    e.set_mtime(mado::common::format_timestamp_utc(
-        std::chrono::system_clock::to_time_t(
-            std::chrono::floor<std::chrono::seconds>(
-                file_time_to_system_clock(ftime)))));
+    // Type, modification time and contents all refer to the same opened object.
+    e.set_mtime(mado::common::format_timestamp_utc(file.mtime()));
 
     e.set_path(std::move(main_md));
 
@@ -661,12 +762,6 @@ mado::entry::Entry Repository::load_one(const std::filesystem::path &entry_dir,
                 e.set_deadline(std::move(deadline));
             has_deadline = true;
         }
-    }
-
-    if (in.bad()) {
-        if (!std::filesystem::is_regular_file(e.path()))
-            throw Repository_Error("Missing regular file " + e.path().string());
-        throw std::runtime_error("Cannot read " + e.path().string());
     }
 
     if (load_body)

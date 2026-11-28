@@ -60,6 +60,13 @@ test('interpreter', test_interpreter_exe)
 test('repository', test_repository_exe)
 test('cli_sort', test_cli_sort_exe)
 test('cli_format', test_cli_format_exe)
+cli_test_args = [files('test_cli.py'), cli_exe, meson.project_source_root()]
+if host_machine.system() != 'windows'
+  entry_file_interpose = shared_library('entry_file_interpose', 'entry_file_interpose.c',
+                                      dependencies: meson.get_compiler('c').find_library('dl', required: false))
+  cli_test_args += [entry_file_interpose]
+endif
+
 test('cli', import('python').find_installation(),
-     args: [files('test_cli.py'), cli_exe, meson.project_source_root()],
+     args: cli_test_args,
      timeout: 120)
