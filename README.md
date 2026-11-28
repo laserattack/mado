@@ -16,12 +16,14 @@ Each entry has its own directory containing `MAIN.md` and optional attachments. 
 
 Requires a C compiler, a C++20 compiler, Meson, and Ninja.
 
+On Windows, install Visual Studio Build Tools with the Desktop development with C++ workload and run the following commands from an x64 Native Tools Command Prompt.
+
 ```sh
 meson setup build
 meson compile -C build
 ```
 
-The executable is at `build/code/cli/mado` on Linux/macOS, or `build\code\cli\mado.exe` on Windows (untested).
+The executable is at `build/code/cli/mado` on Linux/macOS, or `build\code\cli\mado.exe` on Windows.
 
 ## Quick start
 

@@ -1,6 +1,5 @@
 import errno
 import json
-import locale
 import os
 from pathlib import Path
 import re
@@ -17,6 +16,8 @@ ENTRY_FILE_INTERPOSE = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else
 TASK = "- NAME:\n- PRIORITY:\n- TAGS:\n- STATUS:\n- DEADLINE:\n"
 NOTE = "- NAME:\n- TAGS:\n"
 FIELDS = ("path", "time", "mtime", "name", "priority", "deadline", "status", "tags")
+COMMAND_TIMEOUT = 10
+LARGE_REPOSITORY_TIMEOUT = 60
 
 
 class Cli_Tests(unittest.TestCase):
@@ -27,7 +28,7 @@ class Cli_Tests(unittest.TestCase):
         self.work.mkdir()
         self.repo = self.work / "MADO"
 
-    def run_mado(self, *args, cwd=None, input=None, env=None):
+    def run_mado(self, *args, cwd=None, input=None, env=None, timeout=COMMAND_TIMEOUT):
         return subprocess.run(
             [str(MADO), *args],
             cwd=self.work if cwd is None else cwd,
@@ -35,8 +36,8 @@ class Cli_Tests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
-            encoding=locale.getpreferredencoding(False),
-            timeout=10,
+            encoding="utf-8",
+            timeout=timeout,
         )
 
     def test(self, condition, *checks):
@@ -53,6 +54,23 @@ class Cli_Tests(unittest.TestCase):
         path.parent.mkdir(parents=True)
         path.write_text(content, encoding="utf-8")
         return path
+
+    @unittest.skipUnless(os.name == "nt", "Windows console code pages required")
+    def test_windows_console_utf8(self):
+        name = "Привет мир"
+        self.entry("20260101-000000", f"- NAME: {name}\n")
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = subprocess.SW_HIDE
+        result = subprocess.run(
+            [sys.executable, str(PROJECT / "code/test/windows_console.py"), str(MADO), name],
+            cwd=self.work, capture_output=True, text=True, encoding="utf-8",
+            creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=startup, timeout=COMMAND_TIMEOUT,
+        )
+
+        self.test(result.returncode == 0 and result.stderr == "" and
+                  json.loads(result.stdout) == {"console_output": True, "console_error": True,
+                                                "redirected": True})
 
     @unittest.skipIf(os.name == "nt", "POSIX directory permissions required")
     def test_repository_iteration_permission_denied(self):
@@ -227,8 +245,10 @@ class Cli_Tests(unittest.TestCase):
                        f"- TAGS: a, bc\n\nbody-{index % 11}\n")
         checks = []
         for spec in ("+priority,-body", "-name,+tags"):
-            sequential = self.run_mado("ls", "-j", "1", "-format", "path", "-sort", spec)
-            parallel = self.run_mado("ls", "-j", "4", "-format", "path", "-sort", spec)
+            sequential = self.run_mado("ls", "-j", "1", "-format", "path", "-sort", spec,
+                                       timeout=LARGE_REPOSITORY_TIMEOUT)
+            parallel = self.run_mado("ls", "-j", "4", "-format", "path", "-sort", spec,
+                                     timeout=LARGE_REPOSITORY_TIMEOUT)
             checks.append(sequential.returncode == 0 and sequential.stderr == "" and
                           len(sequential.stdout.splitlines()) == 9001 and
                           self.check_output(parallel, sequential.stdout))
@@ -838,13 +858,18 @@ class Cli_Tests(unittest.TestCase):
     def check_rm_failure(self, mixed):
         blocked = self.entry("20260101-000000", "- NAME: blocked\n")
         removable = self.entry("20260102-000000", "- NAME: removable\n") if mixed else None
-        target = blocked if os.name == "nt" else blocked.parent
-        original_permissions = target.stat().st_mode
-
-        self.addCleanup(target.chmod, original_permissions)
-        target.chmod(original_permissions & ~0o222)
-        if os.name != "nt" and os.access(target, os.W_OK):
-            self.skipTest("current user bypasses deletion permissions")
+        if os.name == "nt":
+            # MSVC remove_all can clear read-only attributes. An open file
+            # without delete sharing reliably exercises a Windows I/O failure.
+            locked = blocked.open("rb")
+            self.addCleanup(locked.close)
+        else:
+            target = blocked.parent
+            original_permissions = target.stat().st_mode
+            self.addCleanup(target.chmod, original_permissions)
+            target.chmod(original_permissions & ~0o222)
+            if os.access(target, os.W_OK):
+                self.skipTest("current user bypasses deletion permissions")
 
         result = self.run_mado("rm", "-format", "jsonl", "all")
         output = [json.loads(line) for line in result.stdout.splitlines()]

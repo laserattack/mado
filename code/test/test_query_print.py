@@ -1,4 +1,3 @@
-import locale
 from pathlib import Path
 import subprocess
 import sys
@@ -17,7 +16,7 @@ class Query_Print_Tests(unittest.TestCase):
             [str(QUERY_TEST), "-query", query],
             capture_output=True,
             text=True,
-            encoding=locale.getpreferredencoding(False),
+            encoding="utf-8",
             timeout=10,
         )
 

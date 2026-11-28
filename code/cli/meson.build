@@ -1,6 +1,7 @@
 thirdparty_inc = include_directories('3rdparty')
 
 cli_exe = executable('mado',
+                     windows_resources,
                      [
                        # cli
                        'main.cpp',

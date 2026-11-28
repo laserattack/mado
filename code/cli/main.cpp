@@ -6,8 +6,35 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    DWORD console_mode = 0;
+    if (GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &console_mode) && !SetConsoleCP(CP_UTF8)) {
+        const auto error = std::error_code(GetLastError(), std::system_category());
+        fprintf(stderr, "Cannot set console input encoding: %s\n", error.message().c_str());
+        return 1;
+    }
+
+    if ((GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &console_mode) ||
+         GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &console_mode)) && !SetConsoleOutputCP(CP_UTF8)) {
+        const auto error = std::error_code(GetLastError(), std::system_category());
+        fprintf(stderr, "Cannot set console output encoding: %s\n", error.message().c_str());
+        return 1;
+    }
+#endif
+
     std::string program_name = (argc > 0) ? argv[0] : "mado";
 
     // Parse global flags (before the command name).

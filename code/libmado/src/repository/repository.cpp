@@ -34,6 +34,9 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #include <fcntl.h>
 #include <io.h>
@@ -72,6 +75,25 @@ const std::string TASK_TEMPLATE = std::string(NAME_PREFIX) + "\n" +
                                   std::string(PRIORITY_PREFIX) + "\n" + std::string(TAGS_PREFIX) + "\n" +
                                   std::string(STATUS_PREFIX) + "\n" + std::string(DEADLINE_PREFIX) + "\n";
 const std::string NOTE_TEMPLATE = std::string(NAME_PREFIX) + "\n" + std::string(TAGS_PREFIX) + "\n";
+
+template <typename Duration>
+auto file_time_to_sys(std::chrono::time_point<std::filesystem::file_time_type::clock, Duration> time) {
+#ifdef _MSC_VER
+    // MSVC's file clock provides to_utc/from_utc rather than to_sys/from_sys.
+    return std::chrono::clock_cast<std::chrono::system_clock>(time);
+#else
+    return std::filesystem::file_time_type::clock::to_sys(time);
+#endif
+}
+
+template <typename Duration>
+auto file_time_from_sys(std::chrono::sys_time<Duration> time) {
+#ifdef _MSC_VER
+    return std::chrono::clock_cast<std::filesystem::file_time_type::clock>(time);
+#else
+    return std::filesystem::file_time_type::clock::from_sys(time);
+#endif
+}
 
 std::string describe_invalid_chars(std::string_view chars) {
     std::string result;
@@ -789,7 +811,7 @@ std::filesystem::path Repository::dump_mtimes(const std::filesystem::path &file)
         // Check whether mtime fits the index format. The index stores time as
         // a signed 64-bit count of nanoseconds since the Unix epoch (int64_t).
         const auto file_time = std::filesystem::last_write_time(main);
-        const auto wide_time = std::filesystem::file_time_type::clock::to_sys(
+        const auto wide_time = file_time_to_sys(
             std::chrono::time_point<std::filesystem::file_time_type::clock,
                                     std::chrono::duration<long double>>{file_time});
         const auto unix_ticks = std::chrono::duration<long double, std::nano>(
@@ -799,7 +821,7 @@ std::filesystem::path Repository::dump_mtimes(const std::filesystem::path &file)
             unix_ticks >= static_cast<long double>(std::numeric_limits<int64_t>::max()))
             throw Repository_Error("Mtime outside index range for " + main.string());
 
-        const auto time = std::filesystem::file_time_type::clock::to_sys(file_time);
+        const auto time = file_time_to_sys(file_time);
 
         const auto id = dir.path().filename().string();
         if (id.find_first_of(INVALID_PATH_CHARS) != std::string::npos)
@@ -922,7 +944,7 @@ std::filesystem::path Repository::restore_mtimes(const std::filesystem::path &fi
         // Check whether the entry's modification time fits the current system's
         // file clock.
         using File_Duration = std::filesystem::file_time_type::duration;
-        const auto wide_time = std::filesystem::file_time_type::clock::from_sys(
+        const auto wide_time = file_time_from_sys(
             std::chrono::sys_time<std::chrono::duration<long double>>{
                 std::chrono::duration<long double>{std::chrono::nanoseconds{ticks}}});
         const auto native_ticks = std::chrono::duration<long double, File_Duration::period>(
@@ -932,8 +954,9 @@ std::filesystem::path Repository::restore_mtimes(const std::filesystem::path &fi
             native_ticks >= static_cast<long double>(std::numeric_limits<File_Duration::rep>::max()))
             throw Repository_Error("Mtime outside filesystem clock range in " + source.string());
 
-        const auto time = std::filesystem::file_time_type::clock::from_sys(
-            std::chrono::sys_time<std::chrono::nanoseconds>{std::chrono::nanoseconds{ticks}});
+        const auto time = file_time_from_sys(
+            std::chrono::time_point_cast<File_Duration>(
+                std::chrono::sys_time<std::chrono::nanoseconds>{std::chrono::nanoseconds{ticks}}));
 
         // Save the entry's file path and its new modification time.
         records.emplace_back(main, time);

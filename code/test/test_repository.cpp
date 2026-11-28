@@ -964,7 +964,9 @@ static bool check_remove_failures(bool mixed) {
     const auto repo = Repository::open(tmp.path());
 
 #if defined(_WIN32)
-    Read_Only_Path permissions(main);
+    // MSVC remove_all clears read-only attributes, but cannot remove a file
+    // held open without delete sharing.
+    std::ifstream locked(main);
 #else
     Read_Only_Path permissions(blocked);
 #endif
@@ -1252,11 +1254,19 @@ static void test_mtimes_round_trip() {
     const auto second = make_entry(tmp.path(), "20260102-000000 suffix.v1", "second");
     const auto first = make_entry(tmp.path(), "20260101-000000", "first");
     const auto repo = Repository::open(tmp.path());
-    const auto time = std::filesystem::file_time_type::clock::from_sys(
+    const auto from_sys = [](auto time) {
+#ifdef _MSC_VER
+        return std::chrono::clock_cast<std::filesystem::file_time_type::clock>(
+            std::chrono::time_point_cast<std::filesystem::file_time_type::duration>(time));
+#else
+        return std::filesystem::file_time_type::clock::from_sys(time);
+#endif
+    };
+    const auto time = from_sys(
         std::chrono::sys_time<std::chrono::nanoseconds>{std::chrono::nanoseconds{1700000000123456789LL}});
     std::filesystem::last_write_time(first / "MAIN.md", time);
     std::filesystem::last_write_time(second / "MAIN.md",
-        std::filesystem::file_time_type::clock::from_sys(
+        from_sys(
             std::chrono::sys_time<std::chrono::nanoseconds>{std::chrono::nanoseconds{-123456789012345600LL}}));
     const auto original_first = std::filesystem::last_write_time(first / "MAIN.md");
     const auto original_second = std::filesystem::last_write_time(second / "MAIN.md");
@@ -1274,6 +1284,35 @@ static void test_mtimes_round_trip() {
          contents.starts_with("mado-mtimes-v1 unix-nanoseconds\n") &&
          contents.find("20260101-000000") < contents.find("20260102-000000 suffix.v1") &&
          text == "first");
+}
+
+static void test_mtimes_unix_timestamps() {
+    Temp_Dir tmp;
+    const auto main = make_entry(tmp.path(), "20260101-000000", "entry") / ENTRY_FILE;
+    const auto repo = Repository::open(tmp.path());
+    const auto index = repo->root() / "mtimes";
+    bool correct = true;
+
+    // Exact 100 ns values also fit the Windows filesystem clock. Exercise both
+    // sides of the Unix epoch and MSVC's June 2018 file-clock conversion cutoff.
+    for (int64_t ticks : {int64_t{-123456789012345600LL}, int64_t{-100}, int64_t{0},
+                          int64_t{100}, int64_t{1527811199999999900LL},
+                          int64_t{1527811200000000000LL}, int64_t{1700000000123456700LL}}) {
+        const std::string contents = "mado-mtimes-v1 unix-nanoseconds\n"
+                                     "\"20260101-000000\"\t" + std::to_string(ticks) + "\n";
+        std::ofstream(index, std::ios::binary) << contents;
+        repo->restore_mtimes();
+        const auto restored = std::filesystem::last_write_time(main);
+        repo->dump_mtimes();
+        std::ifstream in(index, std::ios::binary);
+        correct &= std::string(std::istreambuf_iterator<char>(in), {}) == contents;
+        in.close();
+        std::filesystem::last_write_time(main, restored + std::chrono::hours(24));
+        repo->restore_mtimes();
+        correct &= std::filesystem::last_write_time(main) == restored;
+    }
+
+    test(correct);
 }
 
 static void test_mtimes_keep_newer() {
@@ -1912,7 +1951,11 @@ static void test_iteration_rejects_non_directory_repository() {
     std::filesystem::remove_all(repo.root());
     std::ofstream(repo.root()) << "not a directory";
 
-    bool correct = true;
+    // Preserve the native directory-iteration error. MSVC maps Windows'
+    // ERROR_DIRECTORY to invalid_argument rather than POSIX not_a_directory.
+    std::error_code iteration_error;
+    const std::filesystem::directory_iterator probe(repo.root(), iteration_error);
+    bool correct = bool(iteration_error);
     for (size_t workers : {size_t{1}, size_t{4}}) {
         bool find_rejected = false;
         bool remove_rejected = false;
@@ -1920,14 +1963,14 @@ static void test_iteration_rejects_non_directory_repository() {
             repo.find(nullptr, false, workers);
         } catch (const std::filesystem::filesystem_error &error) {
             find_rejected = error.path1() == repo.root() &&
-                            error.code() == std::errc::not_a_directory;
+                            error.code() == iteration_error;
         }
 
         try {
             repo.remove(nullptr, workers);
         } catch (const std::filesystem::filesystem_error &error) {
             remove_rejected = error.path1() == repo.root() &&
-                              error.code() == std::errc::not_a_directory;
+                              error.code() == iteration_error;
         }
         correct &= find_rejected && remove_rejected;
     }
@@ -1941,7 +1984,7 @@ static void test_iteration_rejects_non_directory_repository() {
         });
     } catch (const std::filesystem::filesystem_error &error) {
         iteration_rejected = error.path1() == repo.root() &&
-                             error.code() == std::errc::not_a_directory;
+                             error.code() == iteration_error;
     }
 
     test(correct && iteration_rejected && !callback_called &&
@@ -2005,6 +2048,7 @@ int main() {
         {"Create rejects line breaks", "reject CR and LF before creating files", test_create_rejects_line_breaks},
         {"Create dotted template", "retain dots in template names", test_create_dotted_template_name},
         {"Mtimes round trip", "preserve exact times and contents", test_mtimes_round_trip},
+        {"Mtimes Unix timestamps", "preserve Unix epochs and file-clock conversion boundaries", test_mtimes_unix_timestamps},
         {"Mtimes keep newer", "preserve newer times and restore older or equal ones", test_mtimes_keep_newer},
         {"Mtimes index precedence", "discover default, hidden, and underscored indexes in order", test_mtimes_index_precedence},
         {"Mtimes index path selection", "skip directories and respect explicit paths", test_mtimes_index_path_selection},

@@ -32,6 +32,8 @@ threads_dep = dependency('threads')
 
 libmado = static_library('mado',
                          libmado_src,
+                         c_args: ['-DUTF8PROC_STATIC'],
+                         cpp_args: ['-DUTF8PROC_STATIC'],
                          dependencies: threads_dep,
                          include_directories: [libmado_inc, libmado_private_inc])
 
@@ -55,8 +57,8 @@ if get_option('fuzzing')
                                 libmado_src,
                                 dependencies: threads_dep,
                                 include_directories: [libmado_inc, libmado_private_inc],
-                                c_args: fuzz_args,
-                                cpp_args: fuzz_args)
+                                c_args: fuzz_args + ['-DUTF8PROC_STATIC'],
+                                cpp_args: fuzz_args + ['-DUTF8PROC_STATIC'])
 
   libmado_fuzz_dep = declare_dependency(
     dependencies: threads_dep,
