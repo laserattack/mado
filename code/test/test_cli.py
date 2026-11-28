@@ -520,6 +520,18 @@ class Cli_Tests(unittest.TestCase):
                 self.test(result.returncode == 0 and result.stdout == "" and
                           result.stderr.startswith("Usage: ") and signature in result.stderr)
 
+    def test_help_uses_full_flag_names(self):
+        checks = []
+        for command in ("ls", "rm", "info"):
+            result = self.run_mado("help", command)
+            checks.append(result.returncode == 0 and result.stdout == "" and
+                          "[-jobs <threads>]" in result.stderr and
+                          "[-j " not in result.stderr)
+        remove = self.run_mado("help", "rm")
+
+        self.test(all(checks) and "[-interactive]" in remove.stderr and
+                  "[-dry-run]" in remove.stderr)
+
     def test_unknown_help_topic(self):
         self.test(self.check_error(self.run_mado("help", "missing"), "Unknown command: missing"))
 
@@ -823,6 +835,46 @@ class Cli_Tests(unittest.TestCase):
         self.test(self.check_output(result, str(removed) + "\n") and
                   not removed.parent.exists() and kept.is_file())
 
+    def test_rm_dry_run_formats_and_aliases(self):
+        content = "- NAME: Keep\n- TAGS: пример\n"
+        entry = self.entry("20260101-000000", content)
+        attachment = entry.parent / "attachment.txt"
+        attachment.write_text("keep attachment", encoding="utf-8")
+        checks = []
+        for flag in ("-dry-run", "-n", "--dry-run"):
+            for output_format in ("default", "path", "jsonl"):
+                with self.subTest(flag=flag, output_format=output_format):
+                    listed = self.run_mado("ls", "-format", output_format, "name = keep")
+                    preview = self.run_mado("rm", flag, "-j", "4", "-interactive",
+                                            "-format", output_format, "name = keep", input="y\n")
+                    checks.append(preview.returncode == 0 and preview.stdout == listed.stdout and
+                                  listed.returncode == 0 and listed.stderr == "" and
+                                  preview.stderr == "" and
+                                  entry.read_text(encoding="utf-8") == content and
+                                  attachment.read_text(encoding="utf-8") == "keep attachment")
+
+        self.test(all(checks))
+
+    def test_rm_dry_run_no_matches(self):
+        entry = self.entry("20260101-000000", "- NAME: Keep\n")
+        result = self.run_mado("rm", "--dry-run", "name = missing")
+
+        self.test(result.returncode == 0 and result.stdout == "" and
+                  result.stderr == "" and entry.is_file())
+
+    def test_rm_dry_run_invalid_arguments(self):
+        entry = self.entry("20260101-000000", "- NAME: Keep\n")
+        checks = []
+        for arguments, message in (((), "QUERY is required"),
+                                   (("name =",), "Expected a string"),
+                                   (("-format", "unknown", "all"), "Unknown format"),
+                                   (("-j", "0", "all"), "Invalid job count"),
+                                   (("all", "all"), "QUERY must be a single argument")):
+            result = self.run_mado("rm", "--dry-run", *arguments)
+            checks.append(self.check_error(result, message) and entry.is_file())
+
+        self.test(all(checks))
+
     def test_rm_interactive_confirms_each_entry(self):
         first = self.entry("20260101-000000", "- NAME: First\n")
         second = self.entry("20260102-000000", "- NAME: Second\n")
@@ -836,7 +888,7 @@ class Cli_Tests(unittest.TestCase):
 
     def test_rm_interactive_accepts_uppercase(self):
         removed = self.entry("20260101-000000", "- NAME: Remove\n")
-        result = self.run_mado("rm", "-interactive", "-format", "path", "all", input="Y\n")
+        result = self.run_mado("rm", "-i", "-format", "path", "all", input="Y\n")
 
         self.test(result.returncode == 0 and result.stdout.strip() == str(removed) and
                   result.stderr.count("Remove ") == 1 and not removed.parent.exists())

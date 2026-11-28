@@ -307,6 +307,8 @@
 
 # README documentation
 
+- In CLI help and usage text, use the full flag name whenever one exists
+  instead of its single-letter alias.
 - Keep `README.md` synchronized with public behavior. When changing commands,
   flags, output formats, repository metadata, query syntax, or semantics, update
   the corresponding README documentation in the same change.

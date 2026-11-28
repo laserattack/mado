@@ -108,7 +108,8 @@ the commands in the middle column.
 | `-format FORMAT`, `-f FORMAT`, `--format FORMAT` | `ls`, `new`, `rm`, `info` | Select output format (default: `default`): `mado ls -f jsonl` |
 | `-j N`, `-jobs N`, `--jobs N` | `ls`, `rm`, `info` | Use N worker threads (default: 1): `mado ls -j 4` |
 | `-sort SPEC`, `-s SPEC`, `--sort SPEC` | `ls` | Sort by comma-separated fields: `mado ls -s +status,-priority` |
-| `-interactive`, `--interactive` | `rm` | Ask before each deletion: `mado rm -interactive 'tag = obsolete'` |
+| `-interactive`, `-i`, `--interactive` | `rm` | Ask before each deletion: `mado rm -i 'tag = obsolete'` |
+| `-dry-run`, `-n`, `--dry-run` | `rm` | Preview matching entries without deleting: `mado rm -n 'status = closed'` |
 | `-only-dir`, `-d`, `--dir` | `info` | Print only the repository directory: `mado info -d` |
 | `-strict`, `--strict` | `restore-mtimes` | Fail before restoring if an indexed entry is missing or uses a symlink: `mado restore-mtimes -strict` |
 | `-keep-newer`, `--keep-newer` | `restore-mtimes` | Preserve modification times newer than the index: `mado restore-mtimes -keep-newer` |
@@ -121,8 +122,12 @@ filter entries; for `ls`, they also perform stable sorting, including on small
 or empty results. The default preserves sequential traversal. Output,
 confirmation prompts, and deletion remain sequential; result order is preserved.
 
-**Warning:** `rm` deletes entire entry directories. Preview the same query with
-`ls` first. Without `-interactive`, deletion requires no confirmation. With it,
+**Warning:** `rm` deletes entire entry directories. Use `-dry-run` to preview
+matching entries in the selected output format on stdout, just like `ls`.
+Nothing is printed when no entries match. The query is still required.
+Preview does not prompt, even with `-interactive`, and does not reserve the
+selection for a later deletion: entries can change between commands.
+Without `-interactive`, deletion requires no confirmation. With it,
 each entry is shown on stderr in the selected format; only an exact `y` or `Y`
 confirms deletion. Other input or end of input skips that entry. Removed entries
 are printed to stdout.

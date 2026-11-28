@@ -98,7 +98,7 @@ class Ls_Command : public Command {
     Ls_Command() {
         name = "ls";
         aliases = {"list", "show", "search", "find", "view"};
-        signature = "[-j <threads>] [-format <default|path|jsonl>] [-sort <[+|-]field,...>] [-hide-<field> ...] [-only-hidden] [QUERY]";
+        signature = "[-jobs <threads>] [-format <default|path|jsonl>] [-sort <[+|-]field,...>] [-hide-<field> ...] [-only-hidden] [QUERY]";
         description = "List entries";
     }
 
@@ -220,7 +220,7 @@ class Rm_Command : public Command {
     Rm_Command() {
         name = "rm";
         aliases = {"remove", "delete", "clear", "trash"};
-        signature = "[-j <threads>] [-interactive] [-format <default|path|jsonl>] <QUERY>";
+        signature = "[-jobs <threads>] [-interactive] [-dry-run] [-format <default|path|jsonl>] <QUERY>";
         description = "Remove entries";
     }
 
@@ -233,8 +233,11 @@ class Rm_Command : public Command {
         char *jobs = nullptr;
         c.add_string(&jobs, {"j", "jobs", "-jobs"}, nullptr, "Number of worker threads");
         bool interactive = false;
-        c.add_bool(&interactive, {"interactive", "-interactive"},
+        c.add_bool(&interactive, {"interactive", "i", "-interactive"},
                    "Ask before removing each entry");
+        bool dry_run = false;
+        c.add_bool(&dry_run, {"dry-run", "n", "-dry-run"},
+                   "List matching entries without removing them");
 
         constexpr char confirmation_yes[] = "y";
         constexpr char confirmation_yes_upper[] = "Y";
@@ -300,6 +303,14 @@ class Rm_Command : public Command {
         }
 
         auto formatter = make_entry_info_formatter(fmt);
+        if (dry_run) {
+            const auto entries = repo->find(ast.get(), false, worker_count);
+            for (const auto &entry : entries)
+                formatter->write(entry, std::cout);
+
+            return true;
+        }
+
         const auto result = repo->remove(ast.get(), [&](const mado::entry::Entry &entry) {
             if (!interactive)
                 return true;
@@ -456,7 +467,7 @@ class Info_Command : public Command {
     Info_Command() {
         name = "info";
         aliases = {"repo", "about", "summary", "stat"};
-        signature = "[-j <threads>] [-format <default|jsonl>] [-only-dir]";
+        signature = "[-jobs <threads>] [-format <default|jsonl>] [-only-dir]";
         description = "Show repository information";
     }
 
