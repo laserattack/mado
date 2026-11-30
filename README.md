@@ -153,6 +153,9 @@ in default output, or `{}` in JSONL output.
 
 ## Entry metadata
 
+The main file must be named exactly `MAIN.md`, including case, even on
+case-insensitive filesystems. Files with other spellings are skipped when loading entries.
+
 Each entry is a timestamp-named directory containing `MAIN.md` and optional
 attachments. Metadata is read from the first 30 lines of `MAIN.md`, using the
 case-sensitive keys shown in the quick start. Leading/trailing whitespace is
@@ -426,6 +429,15 @@ mado new -template bug -suffix=-login
 Without `-template`, `new` uses the built-in task header.
 
 `mado init` restores the standard `note.md` and `task.md` templates, overwriting edits to them. Use separate files for custom templates.
+
+Service directories (`MADO`, `templates`, `.templates`, `_templates`) may be
+symbolic links to directories, including targets outside the repository.
+Template files and modification-time indexes may be symbolic links to regular
+files. Broken links, devices, FIFOs, sockets, and objects of the wrong type
+are not valid service objects. Automatic searches skip invalid candidates;
+explicit reads fail for invalid files. Existing template and index destinations
+must resolve to regular files. Atomic writes replace a destination symlink
+itself and leave its target unchanged.
 
 ## Modification times
 

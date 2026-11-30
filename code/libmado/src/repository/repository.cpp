@@ -135,72 +135,25 @@ std::optional<std::filesystem::path> find_templates(const std::filesystem::path 
     return std::nullopt;
 }
 
-void write_default_template(const std::filesystem::path &path, const std::string &content) {
-    {
-        std::ifstream in(path, std::ios::binary);
-        if (in && std::string(std::istreambuf_iterator<char>(in), {}) == content)
-            return;
+// Check the stored spelling even on case-insensitive filesystems.
+bool has_exact_filename(const std::filesystem::path &path) {
+    for (const auto &entry : std::filesystem::directory_iterator(path.parent_path())) {
+        if (entry.path().filename() == path.filename())
+            return true;
     }
-    // Reserve a unique sibling directory, as for the mtime index, so
-    // concurrent writers never share a temporary file.
-    constexpr std::string_view temp_prefix = ".mado-template-";
-    constexpr const char *temp_file = "template";
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    std::filesystem::path temporary_dir;
-    for (uint64_t attempt = 0;; ++attempt) {
-        temporary_dir = path.parent_path() /
-            (std::string(temp_prefix) + std::to_string(stamp) + "-" + std::to_string(attempt));
-        std::error_code error;
-        const bool created = std::filesystem::create_directory(temporary_dir, error);
-        if (error)
-            throw std::filesystem::filesystem_error("Cannot write template: create temporary directory",
-                                                    path, temporary_dir, error);
-        if (created)
-            break;
-    }
-
-    try {
-        const auto temporary = temporary_dir / temp_file;
-        std::ofstream out(temporary, std::ios::binary);
-        out << content;
-        out.close();
-        if (!out) {
-            const auto error = std::error_code(errno, std::generic_category());
-            throw std::runtime_error("Cannot write template " + path.string() +
-                                     ": " + error.message());
-        }
-
-#ifdef _WIN32
-        // std::filesystem::rename does not replace existing files on Windows.
-        if (!MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
-            throw std::filesystem::filesystem_error("Cannot write template: replace", temporary,
-                path, std::error_code(GetLastError(), std::system_category()));
-#else
-        std::error_code error;
-        std::filesystem::rename(temporary, path, error);
-        if (error)
-            throw std::filesystem::filesystem_error("Cannot write template: replace", temporary,
-                                                    path, error);
-#endif
-    } catch (...) {
-        std::error_code error;
-        std::filesystem::remove_all(temporary_dir, error);
-        throw;
-    }
-
-    std::error_code error;
-    std::filesystem::remove(temporary_dir, error);
+    return false;
 }
 
 // Owns the checked file object and buffers reads without reopening its path.
-class Entry_File : public std::streambuf {
+class Regular_File : public std::streambuf {
   public:
-    explicit Entry_File(const std::filesystem::path &path) : path_(path) {
+    explicit Regular_File(const std::filesystem::path &path, [[maybe_unused]] bool text_mode = false)
+        : path_(path) {
         if (!std::filesystem::is_regular_file(path_))
             throw Repository_Error("Missing regular file " + path_.string());
 
 #ifdef _WIN32
-        const int descriptor = _wopen(path_.c_str(), _O_RDONLY | _O_TEXT | _O_NOINHERIT);
+        const int descriptor = _wopen(path_.c_str(), _O_RDONLY | (text_mode ? _O_TEXT : _O_BINARY) | _O_NOINHERIT);
 #else
         // A FIFO substituted after the preliminary check must not block open().
         const int descriptor = ::open(path_.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
@@ -213,7 +166,7 @@ class Entry_File : public std::streambuf {
         }
 
 #ifdef _WIN32
-        file_.reset(_fdopen(descriptor, "r"));
+        file_.reset(_fdopen(descriptor, text_mode ? "r" : "rb"));
 #else
         file_.reset(fdopen(descriptor, "r"));
 #endif
@@ -271,8 +224,8 @@ class Entry_File : public std::streambuf {
 #endif
     }
 
-    Entry_File(const Entry_File &) = delete;
-    Entry_File &operator=(const Entry_File &) = delete;
+    Regular_File(const Regular_File &) = delete;
+    Regular_File &operator=(const Regular_File &) = delete;
 
     std::time_t mtime() const { return mtime_; }
 
@@ -328,6 +281,72 @@ std::string_view trim_view(std::string_view text) {
 
     const auto end = text.find_last_not_of(whitespace);
     return text.substr(start, end - start + 1);
+}
+
+void write_default_template(const std::filesystem::path &path, const std::string &content) {
+    {
+        const auto status = std::filesystem::symlink_status(path);
+        if (status.type() != std::filesystem::file_type::not_found) {
+            if (!std::filesystem::is_regular_file(path))
+                throw Repository_Error("Cannot write template " + path.string() +
+                                       ": missing regular file");
+
+            Regular_File file(path);
+            std::istream in(&file);
+            in.exceptions(std::ios::badbit);
+            if (std::string(std::istreambuf_iterator<char>(in), {}) == content)
+                return;
+        }
+    }
+    // Reserve a unique sibling directory, as for the mtime index, so
+    // concurrent writers never share a temporary file.
+    constexpr std::string_view temp_prefix = ".mado-template-";
+    constexpr const char *temp_file = "template";
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    std::filesystem::path temporary_dir;
+    for (uint64_t attempt = 0;; ++attempt) {
+        temporary_dir = path.parent_path() /
+            (std::string(temp_prefix) + std::to_string(stamp) + "-" + std::to_string(attempt));
+        std::error_code error;
+        const bool created = std::filesystem::create_directory(temporary_dir, error);
+        if (error)
+            throw std::filesystem::filesystem_error("Cannot write template: create temporary directory",
+                                                    path, temporary_dir, error);
+        if (created)
+            break;
+    }
+
+    try {
+        const auto temporary = temporary_dir / temp_file;
+        std::ofstream out(temporary, std::ios::binary);
+        out << content;
+        out.close();
+        if (!out) {
+            const auto error = std::error_code(errno, std::generic_category());
+            throw std::runtime_error("Cannot write template " + path.string() +
+                                     ": " + error.message());
+        }
+
+#ifdef _WIN32
+        // std::filesystem::rename does not replace existing files on Windows.
+        if (!MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
+            throw std::filesystem::filesystem_error("Cannot write template: replace", temporary,
+                path, std::error_code(GetLastError(), std::system_category()));
+#else
+        std::error_code error;
+        std::filesystem::rename(temporary, path, error);
+        if (error)
+            throw std::filesystem::filesystem_error("Cannot write template: replace", temporary,
+                                                    path, error);
+#endif
+    } catch (...) {
+        std::error_code error;
+        std::filesystem::remove_all(temporary_dir, error);
+        throw;
+    }
+
+    std::error_code error;
+    std::filesystem::remove(temporary_dir, error);
 }
 
 std::vector<std::string> split_tags(std::string_view text) {
@@ -632,9 +651,9 @@ mado::entry::Entry Repository::create(
         if (!std::filesystem::is_regular_file(path))
             throw Repository_Error("Template '" + *template_name +
                                    "' not found. Run 'mado init' to restore default templates.");
-        std::ifstream in(path, std::ios::binary);
-        if (!in)
-            throw std::runtime_error("Cannot read template " + path.string());
+        Regular_File file(path);
+        std::istream in(&file);
+        in.exceptions(std::ios::badbit);
         std::ostringstream buffer;
         buffer << in.rdbuf();
         if (buffer.bad() || in.bad())
@@ -711,7 +730,10 @@ mado::entry::Entry Repository::load_one(const std::filesystem::path &entry_dir,
 
     auto main_md = entry_dir / ENTRY_FILE;
 
-    Entry_File file(main_md);
+    if (!std::filesystem::is_regular_file(main_md) || !has_exact_filename(main_md))
+        throw Repository_Error("Missing regular file " + main_md.string());
+
+    Regular_File file(main_md, true);
     std::istream in(&file);
     in.exceptions(std::ios::badbit);
 
@@ -795,13 +817,19 @@ mado::entry::Entry Repository::load_one(const std::filesystem::path &entry_dir,
 std::filesystem::path Repository::dump_mtimes(const std::filesystem::path &file) const {
     const auto destination = std::filesystem::absolute(
         file.empty() ? root_ / MTIMES_FILE_NAMES[0] : file);
+    const auto destination_status = std::filesystem::symlink_status(destination);
+    if (destination_status.type() != std::filesystem::file_type::not_found &&
+        !std::filesystem::is_regular_file(destination))
+        throw Repository_Error("Missing regular file " + destination.string());
+
     std::vector<std::pair<std::string, int64_t>> records;
 
     for (const auto &dir : std::filesystem::directory_iterator(root_)) {
         const auto main = dir.path() / ENTRY_FILE;
 
         if (dir.is_symlink() || !dir.is_directory() ||
-            std::filesystem::is_symlink(main) || !std::filesystem::is_regular_file(main))
+            std::filesystem::is_symlink(main) || !std::filesystem::is_regular_file(main) ||
+            !has_exact_filename(main))
             continue;
 
         // Check that the dump destination does not refer to any entry's MAIN.md.
@@ -900,9 +928,12 @@ std::filesystem::path Repository::restore_mtimes(const std::filesystem::path &fi
         }
     }
 
-    std::ifstream in(source, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("Cannot read mtime index " + source.string());
+    if (!std::filesystem::is_regular_file(source))
+        throw Repository_Error("Cannot read mtime index " + source.string() + ": missing regular file");
+
+    Regular_File index_file(source);
+    std::istream in(&index_file);
+    in.exceptions(std::ios::badbit);
 
     std::string line;
     if (!std::getline(in, line) || line != MTIMES_HEADER)
@@ -938,7 +969,7 @@ std::filesystem::path Repository::restore_mtimes(const std::filesystem::path &fi
 
         if (!std::filesystem::exists(main) && !strict)
             continue;
-        if (!std::filesystem::is_regular_file(main))
+        if (!std::filesystem::is_regular_file(main) || !has_exact_filename(main))
             throw Repository_Error("Missing regular entry file " + main.string());
 
         // Check whether the entry's modification time fits the current system's

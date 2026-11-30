@@ -20,6 +20,11 @@
 #ifndef _WIN32
 #include <csignal>
 #include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include <cstring>
 #endif
 
 using namespace mado::query;
@@ -470,6 +475,331 @@ static void test_metadata_queries_do_not_load_body() {
 
     test(correct && visited == 1 && created.body().empty());
 }
+
+static bool create_test_link(const std::filesystem::path &target,
+                             const std::filesystem::path &link, bool directory) {
+    std::error_code error;
+    if (directory)
+        std::filesystem::create_directory_symlink(target, link, error);
+    else
+        std::filesystem::create_symlink(target, link, error);
+    if (!error)
+        return true;
+
+    bool unavailable = error == std::errc::permission_denied ||
+                       error == std::errc::operation_not_permitted ||
+                       error == std::errc::operation_not_supported;
+#ifdef _WIN32
+    constexpr int symlink_privilege_not_held = 1314;
+    unavailable |= error.category() == std::system_category() &&
+                   error.value() == symlink_privilege_not_held;
+#endif
+    if (!unavailable)
+        throw std::filesystem::filesystem_error("Cannot create test symlink", link, error);
+    std::printf("SKIP: cannot create symlink: %s\n", error.message().c_str());
+    return false;
+}
+
+#ifndef _WIN32
+static void create_test_socket(const std::filesystem::path &path) {
+    const int descriptor = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    if (descriptor < 0)
+        throw std::runtime_error("Cannot create test socket");
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    const auto name = path.string();
+    if (name.size() >= sizeof(address.sun_path)) {
+        ::close(descriptor);
+        throw std::runtime_error("Test socket path too long");
+    }
+    std::memcpy(address.sun_path, name.c_str(), name.size() + 1);
+    const int result = ::bind(descriptor, reinterpret_cast<sockaddr *>(&address), sizeof(address));
+    ::close(descriptor);
+    if (result != 0)
+        throw std::runtime_error("Cannot bind test socket " + name);
+}
+#endif
+
+static void test_service_file_types() {
+    bool correct = true;
+    for (int kind = 0; kind < 10; ++kind) {
+#ifdef _WIN32
+        if (kind >= 5)
+            continue;
+#endif
+        Temp_Dir tmp;
+        Temp_Dir external;
+        const auto repo = Repository::init(tmp.path(), true);
+        const auto target = external.path() / "target";
+        std::ofstream(target) << "- NAME: Template\n";
+        const auto directory = external.path() / "directory";
+        std::filesystem::create_directory(directory);
+        const auto path = repo.root() / "templates" / "custom.md";
+        bool available = true;
+        if (kind == 0)
+            std::ofstream(path) << "- NAME: Template\n";
+        else if (kind == 1)
+            available = create_test_link(target, path, false);
+        else if (kind == 2)
+            std::filesystem::create_directory(path);
+        else if (kind == 3)
+            available = create_test_link(external.path() / "missing", path, false);
+        else if (kind == 4)
+            available = create_test_link(directory, path, true);
+#ifndef _WIN32
+        else if (kind == 5) {
+            if (::mkfifo(path.c_str(), 0600) != 0)
+                throw std::runtime_error("Cannot create test FIFO " + path.string());
+        } else if (kind == 6)
+            available = create_test_link("/dev/null", path, false);
+        else if (kind == 7)
+            create_test_socket(path);
+        else {
+            const auto special = external.path() / "special";
+            if (kind == 8) {
+                if (::mkfifo(special.c_str(), 0600) != 0)
+                    throw std::runtime_error("Cannot create test FIFO " + special.string());
+            } else
+                create_test_socket(special);
+            available = create_test_link(special, path, false);
+        }
+#endif
+        if (!available)
+            continue;
+
+        const bool valid = kind <= 1;
+        bool created = false;
+        try {
+            created = repo.create("", "custom").name() == "Template";
+        } catch (const Repository_Error &) {
+            correct &= !valid;
+        }
+        correct &= created == valid;
+
+        // Reuse the same object as an explicitly selected index.
+        if (valid)
+            std::ofstream(path) << "mado-mtimes-v1 unix-nanoseconds\n";
+        bool restored = false;
+        try {
+            restored = repo.restore_mtimes(path) == path;
+        } catch (const Repository_Error &) {
+            correct &= !valid;
+        }
+        correct &= restored == valid;
+
+        bool dumped = false;
+        try {
+            dumped = repo.dump_mtimes(path) == path;
+        } catch (const Repository_Error &) {
+            correct &= !valid;
+        }
+        correct &= dumped == valid;
+
+        const auto standard = repo.root() / "templates" / "note.md";
+        std::filesystem::remove(standard);
+        std::filesystem::rename(path, standard);
+        bool initialized = false;
+        try {
+            initialized = Repository::init(tmp.path(), true).root() == repo.root();
+        } catch (const Repository_Error &) {
+            correct &= !valid;
+        }
+        correct &= initialized == valid;
+    }
+    test(correct);
+}
+
+static void test_service_directory_links() {
+    Temp_Dir tmp;
+    Temp_Dir external;
+    const auto repo = Repository::init(tmp.path(), true);
+    const auto templates = repo.root() / TEMPLATE_DIR_NAMES[0];
+    const auto target = external.path() / "templates";
+    std::filesystem::rename(templates, target);
+    bool correct = true;
+    if (create_test_link(target, templates, true)) {
+        correct &= repo.create("", "note").name().empty();
+        correct &= Repository::init(tmp.path(), true).root() == repo.root();
+        std::filesystem::remove(templates);
+    }
+    // Invalid first candidate must not hide the next valid directory.
+    std::ofstream(templates) << "not a directory";
+    std::filesystem::rename(target, repo.root() / TEMPLATE_DIR_NAMES[1]);
+    correct &= Repository::init(tmp.path(), true).root() == repo.root();
+    test(correct);
+}
+
+static void test_invalid_service_directories() {
+    bool correct = true;
+    for (int kind = 0; kind < 5; ++kind) {
+#ifdef _WIN32
+        if (kind >= 2)
+            continue;
+#endif
+        Temp_Dir tmp;
+        Temp_Dir external;
+        std::filesystem::create_directory(tmp.path() / ENTRY_DIR);
+        const auto repo = Repository::open(tmp.path());
+        const auto target = external.path() / "object";
+        if (kind == 0)
+            std::ofstream(target) << "file";
+#ifndef _WIN32
+        else if (kind == 2) {
+            if (::mkfifo(target.c_str(), 0600) != 0)
+                throw std::runtime_error("Cannot create test FIFO " + target.string());
+        } else if (kind == 3)
+            create_test_socket(target);
+        else if (kind == 4)
+            std::filesystem::create_symlink("/dev/null", target);
+#endif
+        for (const auto *name : TEMPLATE_DIR_NAMES)
+            create_test_link(target, repo->root() / name, false);
+
+        bool rejected = false;
+        try {
+            repo->create("", "custom");
+        } catch (const Repository_Error &) {
+            rejected = true;
+        }
+        correct &= rejected;
+    }
+    test(correct);
+}
+
+static void test_repository_object_types() {
+    Temp_Dir tmp;
+    Temp_Dir external;
+    const auto root = tmp.path() / ENTRY_DIR;
+    const auto nested = tmp.path() / "nested";
+    const auto candidate = nested / ENTRY_DIR;
+    std::filesystem::create_directory(root);
+    std::filesystem::create_directory(nested);
+    std::filesystem::create_directory(external.path() / "directory");
+    std::ofstream(external.path() / "file") << "file";
+    bool correct = true;
+
+    const auto check = [&](bool accepted) {
+        const auto direct = Repository::open_at(nested);
+        const auto found = Repository::open(nested);
+        return bool(direct) == accepted && found &&
+               found->root() == (accepted ? candidate : root);
+    };
+    if (create_test_link(external.path() / "directory", candidate, true)) {
+        correct &= check(true);
+        std::filesystem::remove(candidate);
+    }
+    std::ofstream(candidate) << "file";
+    correct &= check(false);
+    std::filesystem::remove(candidate);
+    for (const auto *name : {"file", "missing"}) {
+        if (create_test_link(external.path() / name, candidate, false)) {
+            correct &= check(false);
+            std::filesystem::remove(candidate);
+        }
+    }
+    test(correct);
+}
+
+static void test_entry_object_types() {
+    Temp_Dir tmp;
+    Temp_Dir external;
+    make_entry(tmp.path(), "20260101-000000", "- NAME: Keep\n");
+    const auto target = make_entry(external.path(), "20260102-000000", "- NAME: Linked\nbody\n");
+    const auto repo = Repository::open(tmp.path());
+    const auto linked = repo->root() / "20260102-000000";
+    bool correct = true;
+    const auto check = [&](size_t expected) {
+        bool matches = true;
+        for (size_t workers : {size_t{1}, size_t{4}}) {
+            const auto entries = repo->find(nullptr, true, workers);
+            matches &= entries.size() == expected;
+            for (const auto &entry : entries) {
+                if (entry.name() == "Linked")
+                    matches &= entry.body() == "- NAME: Linked\nbody\n" &&
+                               entry.mtime() == Repository::open(external.path())->find(nullptr)[0].mtime();
+            }
+        }
+        size_t visited = 0;
+        repo->for_each_matching(nullptr, [&](mado::entry::Entry) { ++visited; return true; });
+        return matches && visited == expected;
+    };
+    if (create_test_link(target, linked, true)) {
+        correct &= check(2);
+        std::filesystem::remove(linked);
+    }
+    std::filesystem::create_directory(linked);
+    if (create_test_link(target / ENTRY_FILE, linked / ENTRY_FILE, false)) {
+        correct &= check(2);
+        std::filesystem::remove(linked / ENTRY_FILE);
+    }
+    std::filesystem::create_directory(linked / ENTRY_FILE);
+    correct &= check(1);
+    std::filesystem::remove(linked / ENTRY_FILE);
+    std::filesystem::create_directory(external.path() / "empty");
+    std::ofstream(external.path() / "file") << "file";
+    for (const auto &object : {external.path() / "missing", external.path() / "empty",
+                               external.path() / "file"}) {
+        for (const auto &path : {linked / ENTRY_FILE, repo->root() / "20260103-000000"}) {
+            if (create_test_link(object, path, false)) {
+                correct &= check(path == linked / ENTRY_FILE &&
+                                 object == external.path() / "file" ? 2 : 1);
+                std::filesystem::remove(path);
+            }
+        }
+    }
+    for (const auto *name : {"main.md", "MAIN.MD", "Main.md"}) {
+        std::ofstream(linked / name) << "- NAME: Wrong case\n";
+        correct &= check(1);
+        const auto index = repo->dump_mtimes();
+        std::ifstream in(index);
+        const std::string contents(std::istreambuf_iterator<char>(in), {});
+        correct &= contents.find(linked.filename().string()) == std::string::npos;
+        std::filesystem::remove(linked / name);
+    }
+    test(correct);
+}
+
+#ifndef _WIN32
+static void test_special_repository_objects() {
+    Temp_Dir tmp;
+    const auto root = tmp.path() / ENTRY_DIR;
+    const auto nested = tmp.path() / "nested";
+    std::filesystem::create_directory(root);
+    std::filesystem::create_directory(nested);
+    const auto repo = Repository::open(tmp.path());
+    const auto entry = root / "20260101-000000";
+    std::filesystem::create_directory(entry);
+    bool correct = true;
+
+    for (const auto &path : {nested / ENTRY_DIR, root / "20260102-000000", entry / ENTRY_FILE}) {
+        for (bool fifo : {true, false}) {
+            if (fifo) {
+                if (::mkfifo(path.c_str(), 0600) != 0)
+                    throw std::runtime_error("Cannot create test FIFO " + path.string());
+            } else {
+                create_test_socket(path);
+            }
+            correct &= !Repository::open_at(nested) && Repository::open(nested)->root() == root;
+            for (size_t workers : {size_t{1}, size_t{4}})
+                correct &= repo->find(nullptr, true, workers).empty();
+            const auto target = tmp.path() / "special";
+            std::filesystem::rename(path, target);
+            if (create_test_link(target, path, false)) {
+                correct &= !Repository::open_at(nested) && Repository::open(nested)->root() == root;
+                correct &= repo->find(nullptr).empty() && repo->find(nullptr, true, 4).empty();
+                std::filesystem::remove(path);
+            }
+            std::filesystem::remove(target);
+        }
+        if (create_test_link("/dev/null", path, false)) {
+            correct &= !Repository::open_at(nested) && Repository::open(nested)->root() == root;
+            correct &= repo->find(nullptr).empty() && repo->find(nullptr, true, 4).empty();
+            std::filesystem::remove(path);
+        }
+    }
+    test(correct);
+}
+#endif
 
 static void test_open_finds_mado() {
     Temp_Dir tmp;
@@ -2077,6 +2407,14 @@ int main() {
         {"Open finds MADO", "Repository::open finds MADO in cwd", test_open_finds_mado},
         {"Open finds MADO above", "Repository::open walks up the tree", test_open_finds_mado_above},
         {"Open returns nullopt", "no MADO anywhere", test_open_returns_nullopt_when_missing},
+        {"Service file types", "validate templates, indexes and write destinations", test_service_file_types},
+        {"Invalid service directories", "skip wrong types and broken links for all template directory names", test_invalid_service_directories},
+        {"Service directory links", "follow external template directory links and skip files", test_service_directory_links},
+        {"Repository object types", "follow directory links and skip invalid candidates", test_repository_object_types},
+        {"Entry object types", "follow valid links and require exact MAIN.md spelling", test_entry_object_types},
+#ifndef _WIN32
+        {"Special repository objects", "skip FIFOs, sockets and device links", test_special_repository_objects},
+#endif
         {"Open skips lowercase directory", "only the exact repository directory name matches", test_open_skips_lowercase_directory},
         {"For each matching", "visit matching entries through the public API", test_for_each_matching_filters_entries},
         {"Stop matching iteration", "stop after the callback returns false", test_for_each_matching_stops_on_false},

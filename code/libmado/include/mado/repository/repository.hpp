@@ -82,7 +82,10 @@ class Repository {
     /// or replacement preserves that template; templates are updated separately.
     /// Replacement replaces a destination symlink itself, leaving its target
     /// untouched, and uses the new file's permissions rather than the old file's.
-    /// @throws Repository_Error If a directory with different casing prevents
+    /// Existing template files must resolve to regular files; symbolic links
+    /// to regular files and template directories are accepted.
+    /// @throws Repository_Error If an existing template is not a regular file,
+    /// or a directory with different casing prevents
     /// creating a directory named exactly MADO/.
     /// @throws std::runtime_error If a filesystem operation fails while
     /// resolving or inspecting the path, creating directories, or restoring templates.
@@ -95,6 +98,7 @@ class Repository {
     /// object, even if its path is replaced. Concurrent writes to that object
     /// are not isolated from reads.
     /// Invalid entries are skipped, except oversized metadata header lines.
+    /// The stored main filename must be exactly MAIN.md, including case.
     /// @throws Metadata_Error If any of the first MAX_HEADER_LINES lines exceeds
     /// MAX_HEADER_LINE_BYTES, regardless of whether the body is loaded.
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
@@ -117,6 +121,7 @@ class Repository {
     /// object, even if its path is replaced. Concurrent writes to that object
     /// are not isolated from reads.
     /// Invalid entries are skipped, except oversized metadata header lines.
+    /// The stored main filename must be exactly MAIN.md, including case.
     /// @throws Repository_Error If `worker_count` is zero.
     /// @throws std::system_error If starting or joining a worker thread fails.
     /// @throws Metadata_Error If any of the first MAX_HEADER_LINES lines exceeds
@@ -228,6 +233,7 @@ class Repository {
     /// object, even if its path is replaced. Concurrent writes to that object
     /// are not isolated from reads.
     /// Invalid entries are skipped, except oversized metadata header lines.
+    /// The stored main filename must be exactly MAIN.md, including case.
     /// If `action` throws Repository_Error
     /// or mado::entry::Entry_Error, iteration continues with the next entry.
     /// @throws std::bad_function_call If `action` is empty and an entry matches.
@@ -253,7 +259,7 @@ class Repository {
     /// This does not guarantee durability across power loss.
     /// @throws Repository_Error If the destination would overwrite an entry file,
     /// an entry identifier is invalid, or a modification time is outside the
-    /// index format's range.
+    /// index format's range, or an existing destination is not a regular file.
     /// @throws std::runtime_error If resolving the destination, inspecting
     /// entries, converting an entry path, creating temporary storage, writing the
     /// index, or replacing the destination fails.
@@ -266,7 +272,8 @@ class Repository {
     /// the indexed time are preserved.
     /// @throws Repository_Error If the index header is unreadable or invalid,
     /// a record is invalid, a timestamp is outside the filesystem clock's range,
-    /// or an entry file is non-regular. In strict mode, also throws for entries
+    /// or the index or an entry file is non-regular. Index symlinks to regular
+    /// files are accepted. In strict mode, also throws for entries
     /// that would otherwise be skipped.
     /// @throws std::runtime_error If resolving or opening the index, reading
     /// its records, inspecting entry paths, or accessing modification times fails.
