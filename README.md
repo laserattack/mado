@@ -6,7 +6,7 @@ A personal CLI tool for managing tasks and notes stored as Markdown files. I mad
   <img src="assets/mado-cabinet1-512.png" width="512" alt="Filing cabinet with mado graffiti, coffee, and cigarettes">
 </p>
 
-[Documentation](docs/README.md)
+[AI-generated documentation](docs/README.md)
 
 ## License
 
