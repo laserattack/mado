@@ -1569,6 +1569,37 @@ static void test_create_rejects_line_breaks() {
                                   std::filesystem::directory_iterator{}) == 1);
 }
 
+static void test_markdown_extensions() {
+    bool correct = true;
+    for (const auto *extension : MARKDOWN_EXTENSIONS) {
+        Temp_Dir tmp;
+        const auto repo = Repository::init(tmp.path(), true);
+        const auto template_path = repo.root() / TEMPLATE_DIR_NAMES[0] /
+                                   (std::string("custom") + extension);
+        std::ofstream(template_path) << "- NAME: custom extension\n";
+        const auto created = repo.create("", std::string("custom"));
+        correct &= created.path().filename() == ENTRY_FILE;
+        const auto renamed = created.path().parent_path() /
+                             (std::string(ENTRY_FILE_STEM) + extension);
+        std::filesystem::rename(created.path(), renamed);
+        const auto entries = repo.find(nullptr, true);
+        const auto parallel = repo.find(nullptr, true, 2);
+        correct &= entries.size() == 1 && parallel.size() == 1 &&
+                   entries[0].path() == renamed && entries[0].name() == "custom extension";
+        const auto original_time = std::filesystem::last_write_time(renamed);
+        const auto index = repo.dump_mtimes();
+        std::filesystem::last_write_time(renamed, original_time - std::chrono::hours(1));
+        repo.restore_mtimes(index, true);
+        correct &= std::filesystem::last_write_time(renamed) == original_time;
+        if (renamed != created.path()) {
+            std::ofstream(created.path()) << "- NAME: preferred\n";
+            const auto preferred = repo.find(nullptr);
+            correct &= preferred.size() == 1 && preferred[0].name() == "preferred";
+        }
+    }
+    test(correct);
+}
+
 static void test_create_dotted_template_name() {
     Temp_Dir tmp;
     const auto repo = Repository::init(tmp.path(), true);
@@ -2376,6 +2407,7 @@ int main() {
         {"Body search", "full text without attachments or changes to any", test_find_body},
         {"Suffix error characters", "describe the validation set without hidden control characters", test_suffix_error_characters},
         {"Create rejects line breaks", "reject CR and LF before creating files", test_create_rejects_line_breaks},
+        {"Markdown extensions", "load templates and entries and round-trip mtimes for every suffix", test_markdown_extensions},
         {"Create dotted template", "retain dots in template names", test_create_dotted_template_name},
         {"Mtimes round trip", "preserve exact times and contents", test_mtimes_round_trip},
         {"Mtimes Unix timestamps", "preserve Unix epochs and file-clock conversion boundaries", test_mtimes_unix_timestamps},

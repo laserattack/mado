@@ -68,8 +68,8 @@ const size_t MAX_PRIORITY_DIGITS = std::to_string(mado::entry::MAX_PRIORITY).siz
 
 const std::string INVALID_SUFFIX_CHARS = std::string(INVALID_PATH_CHARS) + '.';
 
-const std::string NOTE_TEMPLATE_FILE = std::string("note") + MARKDOWN_EXTENSION;
-const std::string TASK_TEMPLATE_FILE = std::string("task") + MARKDOWN_EXTENSION;
+const std::string NOTE_TEMPLATE_FILE = std::string("note") + MARKDOWN_EXTENSIONS[0];
+const std::string TASK_TEMPLATE_FILE = std::string("task") + MARKDOWN_EXTENSIONS[0];
 
 const std::string TASK_TEMPLATE = std::string(NAME_PREFIX) + "\n" +
                                   std::string(PRIORITY_PREFIX) + "\n" + std::string(TAGS_PREFIX) + "\n" +
@@ -142,6 +142,17 @@ bool has_exact_filename(const std::filesystem::path &path) {
             return true;
     }
     return false;
+}
+
+// Resolve supported suffixes in declaration order, preserving exact spelling.
+std::optional<std::filesystem::path> find_markdown_file(
+    const std::filesystem::path &directory, const std::string &stem, bool exact = false) {
+    for (const auto *extension : MARKDOWN_EXTENSIONS) {
+        const auto path = directory / (stem + extension);
+        if (std::filesystem::is_regular_file(path) && (!exact || has_exact_filename(path)))
+            return path;
+    }
+    return std::nullopt;
 }
 
 // Owns the checked file object and buffers reads without reopening its path.
@@ -647,10 +658,11 @@ mado::entry::Entry Repository::create(
         if (!templates)
             throw Repository_Error("No templates directory found. Run 'mado init' to create it.");
 
-        const auto path = *templates / (*template_name + MARKDOWN_EXTENSION);
-        if (!std::filesystem::is_regular_file(path))
+        const auto template_path = find_markdown_file(*templates, *template_name);
+        if (!template_path)
             throw Repository_Error("Template '" + *template_name +
                                    "' not found. Run 'mado init' to restore default templates.");
+        const auto &path = *template_path;
         Regular_File file(path);
         std::istream in(&file);
         in.exceptions(std::ios::badbit);
@@ -728,7 +740,8 @@ mado::entry::Entry Repository::load_one(const std::filesystem::path &entry_dir,
                                                bool load_body) const {
     mado::entry::Entry e;
 
-    auto main_md = entry_dir / ENTRY_FILE;
+    auto main_md = find_markdown_file(entry_dir, ENTRY_FILE_STEM, true)
+                       .value_or(entry_dir / ENTRY_FILE);
 
     if (!std::filesystem::is_regular_file(main_md) || !has_exact_filename(main_md))
         throw Repository_Error("Missing regular file " + main_md.string());
@@ -825,10 +838,13 @@ std::filesystem::path Repository::dump_mtimes(const std::filesystem::path &file)
     std::vector<std::pair<std::string, int64_t>> records;
 
     for (const auto &dir : std::filesystem::directory_iterator(root_)) {
-        const auto main = dir.path() / ENTRY_FILE;
+        if (dir.is_symlink() || !dir.is_directory())
+            continue;
 
-        if (dir.is_symlink() || !dir.is_directory() ||
-            std::filesystem::is_symlink(main) || !std::filesystem::is_regular_file(main) ||
+        const auto main = find_markdown_file(dir.path(), ENTRY_FILE_STEM, true)
+                              .value_or(dir.path() / ENTRY_FILE);
+
+        if (std::filesystem::is_symlink(main) || !std::filesystem::is_regular_file(main) ||
             !has_exact_filename(main))
             continue;
 
@@ -957,7 +973,7 @@ std::filesystem::path Repository::restore_mtimes(const std::filesystem::path &fi
             throw Repository_Error("Invalid mtime index record in " + source.string());
 
         const auto dir = root_ / id;
-        const auto main = dir / ENTRY_FILE;
+        const auto main = find_markdown_file(dir, ENTRY_FILE_STEM, true).value_or(dir / ENTRY_FILE);
 
         // last_write_time follows symlinks and would modify the target file.
         // Skip symlinks by default and report them in strict mode.

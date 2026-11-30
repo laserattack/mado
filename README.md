@@ -104,7 +104,7 @@ the commands in the middle column.
 | `-C DIR`, `--working-dir DIR` | Global | Change working directory first: `mado -C ~/notes ls` |
 | `-force`, `-F`, `--force` | `init` | Create a local repository even when one exists above: `mado init -force` |
 | `-suffix TEXT` | `new` | Append text directly to the timestamp directory name: `mado new -suffix=-login` |
-| `-template NAME`, `-t NAME`, `--template NAME` | `new` | Copy `NAME.md` from the templates directory: `mado new -t note` |
+| `-template NAME`, `-t NAME`, `--template NAME` | `new` | Copy `NAME` with a supported Markdown extension from the templates directory: `mado new -t note` |
 | `-format FORMAT`, `-f FORMAT`, `--format FORMAT` | `ls`, `new`, `rm`, `info` | Select output format (default: `default`): `mado ls -f jsonl` |
 | `-j N`, `-jobs N`, `--jobs N` | `ls`, `rm`, `info` | Use N worker threads (default: 1): `mado ls -j 4` |
 | `-sort SPEC`, `-s SPEC`, `--sort SPEC` | `ls` | Sort by comma-separated fields: `mado ls -s +status,-priority` |
@@ -115,7 +115,7 @@ the commands in the middle column.
 | `-keep-newer`, `--keep-newer` | `restore-mtimes` | Preserve modification times newer than the index: `mado restore-mtimes -keep-newer` |
 
 `-suffix` has no double-dash alias. Suffixes cannot contain `.`, `/`, `\\`,
-`:`, carriage returns, or newlines. Template names omit the `.md` extension.
+`:`, carriage returns, or newlines. Template names omit the extension; all supported Markdown extensions are searched in order.
 
 N must be a positive integer and includes the calling thread. Workers load and
 filter entries; for `ls`, they also perform stable sorting, including on small
@@ -153,8 +153,13 @@ in default output, or `{}` in JSONL output.
 
 ## Entry metadata
 
-The main file must be named exactly `MAIN.md`, including case, even on
-case-insensitive filesystems. Files with other spellings are skipped when loading entries.
+Supported Markdown extensions, in lookup order, are `.md`, `.markdown`, `.mdown`,
+`.mkdn`, `.mkd`, `.mdwn`, `.mdtxt`, and `.mdtext`. Entry files use the basename
+`MAIN` with any supported extension (for example, `MAIN.markdown`), including
+exact case even on case-insensitive filesystems. The first regular file in
+extension order is used if several exist. Other spellings are skipped.
+Search, removal, and modification-time dump/restore use this selected file.
+New entries and restored default templates always use the first extension, `.md`.
 
 Each entry is a timestamp-named directory containing `MAIN.md` and optional
 attachments. Metadata is read from the first 30 lines of `MAIN.md`, using the

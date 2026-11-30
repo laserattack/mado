@@ -23,9 +23,14 @@ inline constexpr char ENTRY_DIR[] = "MADO";
 
 inline constexpr const char *MTIMES_FILE_NAMES[] = {"mtimes", ".mtimes", "_mtimes"};
 
-inline constexpr char MARKDOWN_EXTENSION[] = ".md";
+/// Supported Markdown suffixes in lookup order; new files use the first suffix.
+inline constexpr const char *MARKDOWN_EXTENSIONS[] = {
+    ".md", ".markdown", ".mdown", ".mkdn", ".mkd", ".mdwn", ".mdtxt", ".mdtext"};
 
-inline const std::string ENTRY_FILE = std::string("MAIN") + MARKDOWN_EXTENSION;
+/// Basename shared by all supported entry filenames.
+inline constexpr char ENTRY_FILE_STEM[] = "MAIN";
+
+inline const std::string ENTRY_FILE = std::string(ENTRY_FILE_STEM) + MARKDOWN_EXTENSIONS[0];
 
 /// Number of initial MAIN.md lines inspected for metadata.
 inline constexpr int MAX_HEADER_LINES = 30;
@@ -98,7 +103,9 @@ class Repository {
     /// object, even if its path is replaced. Concurrent writes to that object
     /// are not isolated from reads.
     /// Invalid entries are skipped, except oversized metadata header lines.
-    /// The stored main filename must be exactly MAIN.md, including case.
+    /// The stored main filename must have ENTRY_FILE_STEM and a suffix from
+    /// MARKDOWN_EXTENSIONS, including case. The first regular file in suffix
+    /// order is used when multiple supported files exist.
     /// @throws Metadata_Error If any of the first MAX_HEADER_LINES lines exceeds
     /// MAX_HEADER_LINE_BYTES, regardless of whether the body is loaded.
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
@@ -121,7 +128,9 @@ class Repository {
     /// object, even if its path is replaced. Concurrent writes to that object
     /// are not isolated from reads.
     /// Invalid entries are skipped, except oversized metadata header lines.
-    /// The stored main filename must be exactly MAIN.md, including case.
+    /// The stored main filename must have ENTRY_FILE_STEM and a suffix from
+    /// MARKDOWN_EXTENSIONS, including case. The first regular file in suffix
+    /// order is used when multiple supported files exist.
     /// @throws Repository_Error If `worker_count` is zero.
     /// @throws std::system_error If starting or joining a worker thread fails.
     /// @throws Metadata_Error If any of the first MAX_HEADER_LINES lines exceeds
@@ -211,7 +220,9 @@ class Repository {
     /// Creates and returns an entry with a directory name based on the current
     /// UTC time in YYYYMMDD-HHMMSS, optionally followed by `suffix`. Uses the
     /// built-in task template unless `template_name` selects a file from the
-    /// repository's templates directory. The returned entry has an empty body().
+    /// repository's templates directory. Template lookup tries MARKDOWN_EXTENSIONS
+    /// in order; the new main file always uses the first extension.
+    /// The returned entry has an empty body().
     /// @throws Repository_Error If the suffix or template name is invalid,
     /// the requested template is unavailable, the entry path already exists,
     /// or the entry file is missing or non-regular when loaded.
@@ -233,7 +244,9 @@ class Repository {
     /// object, even if its path is replaced. Concurrent writes to that object
     /// are not isolated from reads.
     /// Invalid entries are skipped, except oversized metadata header lines.
-    /// The stored main filename must be exactly MAIN.md, including case.
+    /// The stored main filename must have ENTRY_FILE_STEM and a suffix from
+    /// MARKDOWN_EXTENSIONS, including case. The first regular file in suffix
+    /// order is used when multiple supported files exist.
     /// If `action` throws Repository_Error
     /// or mado::entry::Entry_Error, iteration continues with the next entry.
     /// @throws std::bad_function_call If `action` is empty and an entry matches.
