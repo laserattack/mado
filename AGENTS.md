@@ -123,7 +123,8 @@
   working-directory-relative behavior, such as the sample entry generator.
 - Prefer portable Python for entry generators and other maintenance scripts.
 - Do not add tests for generation or maintenance scripts, and do not document
-  these scripts in README files unless the user explicitly requests it.
+  these scripts in user documentation (`README.md` or `docs/`) unless the user
+  explicitly requests it.
   This is an exception to the behavior-change testing requirement below.
 
 # Tests
@@ -305,13 +306,33 @@
   residue remains, including after failed commands. Only artifacts the user
   explicitly asked to retain may remain after the response.
 
-# README documentation
+# User documentation
 
 - In CLI help and usage text, use the full flag name whenever one exists
   instead of its single-letter alias.
-- Keep `README.md` synchronized with public behavior. When changing commands,
+- Keep the root `README.md` minimal: the `mado - markdown organizer` heading,
+  short project description, project image, a link to `docs/README.md`, and
+  licenses. Keep build instructions, tutorials, and behavioral references in
+  `docs/`, not in the root README.
+- Use `docs/README.md` as the documentation entry point and ordered table of
+  contents. Split documentation into Markdown files by logical topic. Reuse
+  the existing topic files before adding new ones; update the entry point when
+  adding, removing, renaming, or reordering pages.
+- Keep `docs/` synchronized with public behavior. When changing commands,
   flags, output formats, repository metadata, query syntax, or semantics, update
-  the corresponding README documentation in the same change.
+  the corresponding documentation in the same change.
+- Organize the guide and each page as a top-to-bottom explanation. Introduce
+  concepts, supported values, terminology, and rules before relying on them.
+  For example, list supported extensions before explaining commands that
+  search them. Quick-start examples must explain enough to be usable on their
+  own, then link to the detailed reference.
+- When a topic depends on another page, link to that page or its relevant
+  section. Do not retain positional references such as "above" or "below"
+  across files. Keep relative links, section anchors, and previous/next
+  navigation correct when moving content.
+- Keep one authoritative explanation of each rule in its owning topic and
+  link to it from other pages. Preserve useful examples and user-visible
+  details when splitting or reorganizing documentation.
 - Document every CLI command and alias, every supported flag spelling, flag
   placement, defaults, accepted values, and relevant interactions. Include a
   practical example for each command and flag.
@@ -322,8 +343,16 @@
   examples for each construction.
 - Describe metadata layout and defaults, output schemas, sorting, templates,
   and modification-time preservation sufficiently for users to use them without
-  reading implementation code. Preserve the README's established language and
-  style, and organize the reference so users can find individual features.
+  reading implementation code. Preserve the documentation's established English
+  language and style, and organize the reference so users can find individual
+  features.
+- Review documentation for completeness against the implementation and tests.
+  A user must be able to understand how to use the program, what it supports,
+  and what happens in relevant edge cases without reading source code or
+  guessing omitted rules. Include prerequisites, defaults, accepted and rejected
+  inputs, lookup and precedence rules, interactions, limits, errors, and
+  partial filesystem effects where relevant. Resolve contradictions and
+  unexplained terms; do not assume that a list of features alone is sufficient.
 - Verify documentation against project-owned implementations and tests. Check
   that examples use supported syntax and flags; do not describe planned or
   inferred behavior as implemented. Documentation-only edits do not require a
