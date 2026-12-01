@@ -327,6 +327,10 @@
 
 # User documentation
 
+- Keep `README.md` and `docs/` focused on CLI users. Do not document
+  programming-language functions, methods, classes, structs, or library API
+  parameters there; keep API documentation in public headers. Technical terms
+  such as AST are allowed when explaining user-visible behavior.
 - In CLI help and usage text, use the full flag name whenever one exists
   instead of its single-letter alias.
 - Keep the root `README.md` minimal: the `mado - markdown organizer` heading,

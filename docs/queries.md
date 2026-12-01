@@ -233,11 +233,8 @@ operators; this does not bound total repository search time.
 
 Entry output never includes the body. Full file text is loaded only when the
 query contains a `body` comparison (even inside a logical expression) or sorting
-uses `body`. Text read only for filtering is discarded after each entry is
-checked; sorting by `body` retains matching entries' text until sorting finishes.
-In libmado, `find()` and `for_each_matching()` return or pass entries with an
-empty `body()` unless `load_body=true`, even for Body comparisons. Callers that
-need the full text after filtering must request it explicitly (changed in 7.0.0).
+uses `body`. Sorting by `body` can use more memory because matching entries'
+full text is kept until sorting finishes.
 
 ## Fuzzy abbreviations
 
