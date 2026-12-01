@@ -231,6 +231,23 @@
 
 # Performance verification
 
+- After changes that may affect performance, offer to run benchmarks before
+  finishing. Examples include repository traversal and file loading, metadata
+  parsing, query matching, sorting, output formatting, allocation, and worker
+  scheduling. Explain which workloads may be affected. If benchmarking is
+  already authorized, run it without asking again.
+- For a routine CLI benchmark, use the simple protocol in
+  `docs/benchmarks.md` unless the user requests something else: generate
+  100,000 entries with `scripts/generate-entries.py` in an isolated directory,
+  then run `ls 'status ~~ ope'` five times without `--jobs`, followed by five
+  runs for each `--jobs N` from 2 through 10. Run outside the execution
+  sandbox. Do not add warm-ups, screening, confirmation rounds, or other
+  scenarios unless requested. Report median elapsed times for each mode,
+  the best parallel median and its thread count, the program version,
+  source commit, hardware, OS, and build settings. Keep the report concise
+  and state that filesystem-cache state is uncontrolled. The broader A/B
+  requirements below apply to investigating or validating optimizations,
+  rather than this routine execution-mode comparison.
 - When asked to investigate or improve performance, verify the running
   program with external measurements and profilers. Code inspection alone
   is not evidence of a bottleneck or an improvement. For performance-only

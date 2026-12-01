@@ -13,3 +13,4 @@ Read these pages in order for a complete guide, or open a reference directly:
 5. [Output and sorting](output.md)
 6. [Queries](queries.md)
 7. [Modification times](modification-times.md)
+8. [Benchmarks](benchmarks.md)

@@ -54,4 +54,4 @@ than absolute paths or filename extensions.
 
 ---
 
-[Documentation](README.md) · Previous: [Queries](queries.md)
+[Documentation](README.md) · Previous: [Queries](queries.md) · Next: [Benchmarks](benchmarks.md)
