@@ -242,8 +242,10 @@
   then run `ls 'status ~~ ope'` five times without `--jobs`, followed by five
   runs for each `--jobs N` from 2 through 10. Run outside the execution
   sandbox. Do not add warm-ups, screening, confirmation rounds, or other
-  scenarios unless requested. Report median elapsed times for each mode,
-  the best parallel median and its thread count, the program version,
+  scenarios unless requested. Report median elapsed times and peak resident
+  memory (peak RSS) for each mode. Use the maximum per-process peak RSS
+  across the five runs, in MiB, and document the measurement method and units.
+  Also report the best parallel median and its thread count, the program version,
   source commit, hardware, OS, and build settings. Keep the report concise
   and state that filesystem-cache state is uncontrolled. The broader A/B
   requirements below apply to investigating or validating optimizations,
