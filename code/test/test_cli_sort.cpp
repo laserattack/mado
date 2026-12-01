@@ -178,7 +178,7 @@ static void test_no_body_in_filter_or_sort() {
 }
 
 static void test_body_in_filter_only() {
-    test(check_body_loading("name = Same and body ~ needle", "+time", true));
+    test(check_body_loading("name = Same and body ~ needle", "+time", false));
 }
 
 static void test_body_in_sort_only() {
@@ -279,7 +279,7 @@ int main() {
         {"Sort field matrix", "all fields in both directions, including equal values", test_sort_field_matrix},
         {"Sort ties", "empty criteria, stable ties and secondary criteria", test_sort_ties_and_empty_criteria},
         {"No body", "metadata filter and sort leave body empty", test_no_body_in_filter_or_sort},
-        {"Filter body", "body filter loads full text without body sorting", test_body_in_filter_only},
+        {"Filter body", "body filter discards text without body sorting", test_body_in_filter_only},
         {"Sort body", "body sorting loads full text without body filtering", test_body_in_sort_only},
         {"Filter and sort body", "both uses load full text", test_body_in_filter_and_sort},
         {"Sort uses field", "empty, present, and absent fields", test_sort_uses_field},

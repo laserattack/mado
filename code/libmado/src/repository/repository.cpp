@@ -546,7 +546,8 @@ std::vector<mado::entry::Entry> Repository::find(
     for (const auto &dir_entry : std::filesystem::directory_iterator(root_))
         paths.push_back(dir_entry.path());
 
-    load_body = load_body || mado::query::ast_uses_field(filter, mado::query::Ast_Comparison_Field::Body);
+    const bool read_body = load_body ||
+        mado::query::ast_uses_field(filter, mado::query::Ast_Comparison_Field::Body);
     std::vector<std::optional<mado::entry::Entry>> matches(paths.size());
     std::atomic<size_t> next_index{0};
     std::atomic<bool> stopped{false};
@@ -562,9 +563,12 @@ std::vector<mado::entry::Entry> Repository::find(
                     continue;
 
                 try {
-                    auto entry = load_one(paths[index], load_body);
-                    if (interp.evaluate(filter, entry))
+                    auto entry = load_one(paths[index], read_body);
+                    if (interp.evaluate(filter, entry)) {
+                        if (!load_body && read_body)
+                            entry.set_body({});
                         matches[index] = std::move(entry);
+                    }
                 } catch (const Repository_Error &) {
                     // MAIN.md is missing or is not a regular file.
                 } catch (const mado::entry::Entry_Error &) {
@@ -666,7 +670,8 @@ void Repository::for_each_matching(const mado::query::Ast_Node *filter,
                                    std::function<bool(mado::entry::Entry)> action,
                                    bool load_body) const {
 
-    load_body = load_body || mado::query::ast_uses_field(filter, mado::query::Ast_Comparison_Field::Body);
+    const bool read_body = load_body ||
+        mado::query::ast_uses_field(filter, mado::query::Ast_Comparison_Field::Body);
     mado::interpreter::Interpreter interp;
 
     for (const auto &dir_entry : std::filesystem::directory_iterator(root_)) {
@@ -674,8 +679,10 @@ void Repository::for_each_matching(const mado::query::Ast_Node *filter,
             continue;
 
         try {
-            mado::entry::Entry e = load_one(dir_entry.path(), load_body);
+            mado::entry::Entry e = load_one(dir_entry.path(), read_body);
             if (interp.evaluate(filter, e)) {
+                if (!load_body && read_body)
+                    e.set_body({});
                 if (!action(std::move(e)))
                     return;
             }

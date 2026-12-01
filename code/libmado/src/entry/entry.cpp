@@ -12,7 +12,8 @@ void Entry::set_name(std::string n) {
 }
 
 void Entry::set_body(std::string body) {
-    body_ = std::move(body);
+    // Release the previous buffer even when the replacement is empty.
+    body_.swap(body);
 }
 
 void Entry::set_status(std::string s) {

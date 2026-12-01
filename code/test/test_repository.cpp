@@ -400,7 +400,7 @@ static void test_body_lines_have_no_length_limit() {
         const auto metadata = repo.find(nullptr, false, workers);
         const auto entries = repo.find(parse("body ~ needle").get(), false, workers);
         correct &= metadata.size() == 1 && metadata[0].name() == "Example" &&
-                   metadata[0].body().empty() && entries.size() == 1 && entries[0].body() == content;
+                   metadata[0].body().empty() && entries.size() == 1 && entries[0].body().empty();
     }
 
     test(correct);
@@ -471,7 +471,7 @@ static void test_find_body() {
 
     const auto found = repo.find(parse("body ~ 'скрытый текст'").get());
     const auto empty = repo.find(parse("body = ''").get());
-    test(found.size() == 1 && found[0].body() == content &&
+    test(found.size() == 1 && found[0].body().empty() &&
          found[0].name() == "Example" && empty.size() == 1 &&
          empty[0].body().empty() &&
          repo.find(parse("body ~ bodytag").get()).size() == 1 &&
@@ -494,9 +494,27 @@ static void test_body_loading_follows_query() {
                              "name = Other xor body ~ needle",
                              "not (body ~ missing)",
                              "body ~ allof(needle,Example)"}) {
-        const auto entries = repo.find(parse(query).get());
-        correct &= entries.size() == 1 && entries[0].body() == content &&
-                   entries[0].name() == "Example";
+        const auto ast = parse(query);
+        for (size_t workers : {size_t{1}, size_t{4}}) {
+            const auto entries = repo.find(ast.get(), false, workers);
+            correct &= entries.size() == 1 && entries[0].body().empty() &&
+                       entries[0].name() == "Example";
+
+            size_t reviewed = 0;
+            const auto removal = repo.remove(ast.get(), [&](const mado::entry::Entry &entry) {
+                ++reviewed;
+                correct &= entry.body().empty() && entry.name() == "Example";
+                return false;
+            }, workers);
+            correct &= reviewed == 1 && removal.removed.empty() && removal.failed.empty();
+        }
+        size_t visited = 0;
+        repo.for_each_matching(ast.get(), [&](mado::entry::Entry entry) {
+            ++visited;
+            correct &= entry.body().empty() && entry.name() == "Example";
+            return true;
+        });
+        correct &= visited == 1;
     }
 
     test(correct);
@@ -510,8 +528,10 @@ static void test_explicit_body_loading() {
 
     bool correct = true;
     for (const char *query : {"all", "name = Example", "body ~ needle"}) {
-        const auto entries = repo.find(parse(query).get(), true);
-        correct &= entries.size() == 1 && entries[0].body() == content;
+        for (size_t workers : {size_t{1}, size_t{4}}) {
+            const auto entries = repo.find(parse(query).get(), true, workers);
+            correct &= entries.size() == 1 && entries[0].body() == content;
+        }
     }
     const auto all = repo.find(nullptr, true);
     size_t visited = 0;

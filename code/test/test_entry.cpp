@@ -17,6 +17,18 @@ static void test_entry_defaults() {
          entry.deadline() == mado::common::NEVER_TIMESTAMP);
 }
 
+static void test_body_replacement() {
+    Entry entry;
+    bool correct = true;
+    for (const auto &value : {std::string(65536, 'x'), std::string{},
+                              std::string("a\0b", 3), std::string("Текст🙂"), std::string{}}) {
+        entry.set_body(value);
+        correct &= entry.body() == value;
+    }
+
+    test(correct);
+}
+
 static void test_priority_boundaries() {
     Entry entry;
     entry.set_priority(MAX_PRIORITY);
@@ -89,6 +101,7 @@ static void test_timestamp_setters() {
 int main() {
     const std::vector<Test_Case> tests = {
         {"Defaults", "empty metadata and unset timestamps", test_entry_defaults},
+        {"Body replacement", "replace large, empty, Unicode and embedded-null text", test_body_replacement},
         {"Priority boundaries", "accept limits and preserve priority on rejection", test_priority_boundaries},
         {"Empty tags", "reject empty vectors and accept the no-tags sentinel", test_empty_tags_preserve_value},
         {"Timestamp setters", "accept supported forms and preserve values on rejection", test_timestamp_setters},

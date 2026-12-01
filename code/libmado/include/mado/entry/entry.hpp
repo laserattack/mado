@@ -31,8 +31,8 @@ class Entry {
     /// Returns the entry's display name.
     const std::string &name() const { return name_; }
     /// Returns the full MAIN.md text, including metadata, when loaded or set.
-    /// Empty by default; repositories load it only when requested explicitly
-    /// or needed for a Body comparison.
+    /// Empty by default. Repository results retain it only when explicitly
+    /// requested, even when text was read to evaluate a Body comparison.
     const std::string &body() const { return body_; }
     /// Returns the entry's status text.
     const std::string &status() const { return status_; }

@@ -97,8 +97,9 @@ class Repository {
     static Repository init(const std::filesystem::path &where, bool force = false);
 
     /// Loads entries matching the filter. Full MAIN.md text is read into
-    /// Entry::body() when `load_body` is true or the filter contains a Body
-    /// comparison, including nested comparisons; otherwise body() is empty.
+    /// Entry::body() only when `load_body` is true. Body comparisons read full
+    /// text for filtering, including nested comparisons, but discard it before
+    /// returning entries when `load_body` is false.
     /// Each entry's type, mtime and contents come from the same opened file
     /// object, even if its path is replaced. Concurrent writes to that object
     /// are not isolated from reads.
@@ -122,8 +123,9 @@ class Repository {
     /// DEFAULT_WORKER_COUNT uses the sequential implementation. The requested
     /// thread count is not reduced for small or empty repositories.
     /// Full MAIN.md text is read into
-    /// Entry::body() when `load_body` is true or the filter contains a Body
-    /// comparison, including nested comparisons; otherwise body() is empty.
+    /// Entry::body() only when `load_body` is true. Body comparisons read full
+    /// text for filtering, including nested comparisons, but discard it before
+    /// returning entries when `load_body` is false.
     /// Each entry's type, mtime and contents come from the same opened file
     /// object, even if its path is replaced. Concurrent writes to that object
     /// are not isolated from reads.
@@ -147,7 +149,7 @@ class Repository {
     /// Removes each matching entry directory recursively. Successful removals
     /// are listed in `removed`; per-entry deletion failures are listed in
     /// `failed` with their OS error. Matching entries are loaded before any
-    /// deletion occurs.
+    /// deletion occurs. Returned entries have empty bodies.
     /// @throws Metadata_Error If any of the first MAX_HEADER_LINES lines exceeds
     /// MAX_HEADER_LINE_BYTES, regardless of whether the body is loaded.
     /// @throws mado::common::Match_Error If a glob comparison exhausts its step budget.
@@ -162,7 +164,7 @@ class Repository {
     /// are listed in `removed`; per-entry deletion failures are listed in
     /// `failed` with their OS error. Matching entries are loaded before any
     /// deletion occurs. Loading and filtering use `worker_count` threads;
-    /// deletion remains sequential.
+    /// deletion remains sequential. Returned entries have empty bodies.
     /// @throws Repository_Error If `worker_count` is zero.
     /// @throws std::system_error If starting or joining a worker thread fails.
     /// @throws Metadata_Error If any of the first MAX_HEADER_LINES lines exceeds
@@ -180,7 +182,7 @@ class Repository {
     /// deletion; entries declined by the callback are omitted from the result.
     /// Successful removals are listed in `removed`; per-entry deletion failures
     /// are listed in `failed` with their OS error. Matching entries are loaded
-    /// before any deletion occurs.
+    /// before any deletion occurs. Callback and returned entries have empty bodies.
     /// @throws Any exception thrown by `should_remove`.
     /// @throws Metadata_Error If any of the first MAX_HEADER_LINES lines exceeds
     /// MAX_HEADER_LINE_BYTES, regardless of whether the body is loaded.
@@ -201,6 +203,7 @@ class Repository {
     /// are listed in `failed` with their OS error. Matching entries are loaded
     /// before any deletion occurs. Loading and filtering use
     /// `worker_count` threads; callbacks and deletion remain sequential.
+    /// Callback and returned entries have empty bodies.
     /// @throws Repository_Error If `worker_count` is zero.
     /// @throws std::system_error If starting or joining a worker thread fails.
     /// @throws Any exception thrown by `should_remove`.
@@ -238,8 +241,9 @@ class Repository {
         const std::optional<std::string> &template_name = std::nullopt) const;
 
     /// Calls `action` with each matching entry by value, stopping if it returns
-    /// false. Full MAIN.md text is loaded when `load_body` is true or the filter
-    /// contains a Body comparison; otherwise body() is empty.
+    /// false. Full MAIN.md text is retained only when `load_body` is true.
+    /// Body comparisons read text for filtering but discard it before calling
+    /// `action` when `load_body` is false.
     /// Each entry's type, mtime and contents come from the same opened file
     /// object, even if its path is replaced. Concurrent writes to that object
     /// are not isolated from reads.
