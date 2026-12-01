@@ -32,8 +32,10 @@ class Parser {
     /// the End token.
     explicit Parser(std::vector<Token> tokens) : tokens_(std::move(tokens)) {}
 
-    /// Parses the token stream into an AST. On a Parse_Error after partial
-    /// parsing, `partial_ast()` exposes the successfully parsed prefix.
+    /// Parses the token stream and returns an AST processed by Ast_Optimizer,
+    /// with all string comparison operands converted to Unicode lowercase.
+    /// On a Parse_Error after partial parsing, `partial_ast()` exposes the
+    /// successfully parsed prefix without optimization.
     /// @throws Parse_Error If the query is empty, syntactically invalid, or exceeds
     /// 64 nested parentheses/not operators, AST depth 128, or 4096 AST nodes.
     /// @throws std::invalid_argument If a Number token used in a comparison

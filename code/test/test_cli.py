@@ -1004,6 +1004,16 @@ class Cli_Tests(unittest.TestCase):
                                     "Binary: And\n  Comparison: Priority Eq 3\n"
                                     "  Unary: Not\n    All\n"))
 
+    def test_debug_prints_normalized_values(self):
+        result = self.run_mado("debug-ast", 'name = "ПРОЕКТ"')
+        self.test(self.check_output(result, "Comparison: Name Eq проект\n"))
+
+    def test_debug_partial_preserves_string_case(self):
+        result = self.run_mado("debug-ast", 'name = "ПРОЕКТ" and')
+        self.test(result.returncode == 1 and
+                  result.stdout == "Binary: And\n  Comparison: Name Eq ПРОЕКТ\n" and
+                  "query ended" in result.stderr)
+
     def test_debug_ast_partial_output(self):
         result = self.run_mado("debug-ast", "all and")
         self.test(result.returncode == 1 and

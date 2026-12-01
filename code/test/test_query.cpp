@@ -3,6 +3,7 @@
 #include <mado/common/time_utils.hpp>
 #include <mado/common/fuzzy_match.hpp>
 #include <mado/query/ast.hpp>
+#include <mado/query/ast_optimizer.hpp>
 #include <mado/query/lexer.hpp>
 #include <mado/query/parser.hpp>
 #include <mado/query/time_macro.hpp>
@@ -2138,6 +2139,79 @@ static void test_query_resource_limits() {
     test(correct);
 }
 
+static void test_parser_optimizes_string_values() {
+    Lexer lexer("name = 'ПРОЕКТ' and not body ~ 'Ошибка'");
+    Parser parser(lexer.tokenize());
+    const auto ast = parser.parse();
+    const auto *binary = static_cast<const Ast_Binary_Operator_Node *>(ast.get());
+    const auto *name = static_cast<const Ast_Comparison_Operator_Node *>(binary->left.get());
+    const auto *unary = static_cast<const Ast_Unary_Operator_Node *>(binary->right.get());
+    const auto *body = static_cast<const Ast_Comparison_Operator_Node *>(unary->expr.get());
+
+    test(binary->op == Ast_Binary_Operator::And && unary->op == Ast_Unary_Operator::Not &&
+         name->as_string() == "проект" && body->as_string() == "ошибка");
+}
+
+static void test_ast_optimizer_lowercase() {
+    bool correct = true;
+    for (const auto field : {Ast_Comparison_Field::Priority, Ast_Comparison_Field::Tag,
+                             Ast_Comparison_Field::Status, Ast_Comparison_Field::Path,
+                             Ast_Comparison_Field::Name, Ast_Comparison_Field::Time,
+                             Ast_Comparison_Field::Deadline, Ast_Comparison_Field::Mtime,
+                             Ast_Comparison_Field::Any, Ast_Comparison_Field::Body}) {
+        auto text = ast_make_comparison(field, Ast_Comparison_Operator::Glob,
+            std::string("ПРОЕКТ A") + std::string("\0Z\xff", 3));
+        auto *comparison = static_cast<Ast_Comparison_Operator_Node *>(text.get());
+        auto number = ast_make_comparison(Ast_Comparison_Field::Priority,
+            Ast_Comparison_Operator::Ge, uint16_t(20));
+        auto *numeric = static_cast<Ast_Comparison_Operator_Node *>(number.get());
+        auto tree = ast_make_binary(Ast_Binary_Operator::And, std::move(text),
+            ast_make_unary(Ast_Unary_Operator::Not,
+                ast_make_binary(Ast_Binary_Operator::Or, std::move(number),
+                    ast_make_special(Ast_Node_Type::All))));
+        auto *original = tree.get();
+
+        tree = Ast_Optimizer::optimize(std::move(tree));
+
+        correct &= tree.get() == original && comparison->field == field &&
+                   comparison->op == Ast_Comparison_Operator::Glob &&
+                   comparison->as_string() == std::string("проект a") + std::string("\0z\xff", 3) &&
+                   numeric->op == Ast_Comparison_Operator::Ge && numeric->as_number() == 20;
+    }
+    test(correct);
+}
+
+static void test_ast_optimizer_idempotent() {
+    auto ast = ast_make_comparison(Ast_Comparison_Field::Body,
+        Ast_Comparison_Operator::Glob, std::string("*ПРОЕКТ[A-Z]") + std::string("\0B\xff", 3));
+    const auto *original = ast.get();
+    ast = Ast_Optimizer::optimize(std::move(ast));
+    const auto once = static_cast<const Ast_Comparison_Operator_Node *>(ast.get())->as_string();
+
+    ast = Ast_Optimizer::optimize(std::move(ast));
+
+    test(ast.get() == original &&
+         once == std::string("*проект[a-z]") + std::string("\0b\xff", 3) &&
+         static_cast<const Ast_Comparison_Operator_Node *>(ast.get())->as_string() == once);
+}
+
+static void test_ast_optimizer_empty_values() {
+    auto empty = ast_make_comparison(Ast_Comparison_Field::Name,
+        Ast_Comparison_Operator::Eq, std::string{});
+    empty = Ast_Optimizer::optimize(std::move(empty));
+    auto missing = ast_make_comparison(Ast_Comparison_Field::Any,
+        Ast_Comparison_Operator::Eq, std::monostate{});
+    missing = Ast_Optimizer::optimize(std::move(missing));
+    auto branches = ast_make_binary(Ast_Binary_Operator::And, nullptr,
+        ast_make_unary(Ast_Unary_Operator::Not, nullptr));
+    branches = Ast_Optimizer::optimize(std::move(branches));
+
+    test(!Ast_Optimizer::optimize(nullptr) && branches &&
+         static_cast<Ast_Comparison_Operator_Node *>(empty.get())->as_string().empty() &&
+         std::holds_alternative<std::monostate>(
+             static_cast<Ast_Comparison_Operator_Node *>(missing.get())->value));
+}
+
 int main(int argc, char **argv) {
 
     if (argc >= 2 && std::string(argv[1]) == "-query") {
@@ -2164,6 +2238,10 @@ int main(int argc, char **argv) {
     }
 
     std::vector<Test_Case> tests = {
+        {"Parser optimizes strings", "normalize operands after parsing a complete tree", test_parser_optimizes_string_values},
+        {"AST optimizer lowercase", "normalize nested string operands and preserve numeric values and nodes", test_ast_optimizer_lowercase},
+        {"AST optimizer idempotent", "repeated optimization preserves normalized Unicode, null and invalid bytes", test_ast_optimizer_idempotent},
+        {"AST optimizer empty values", "accept null branches, empty strings and missing values", test_ast_optimizer_empty_values},
         {"Resource limits", "nesting, AST depth/count and unrestricted literal size", test_query_resource_limits},
         {"Unicode unterminated quotes", "retain Unicode error value and byte span", test_parser_unicode_unterminated_quotes},
         {"parser_unicode_string_fields", "Unicode edge cases", test_parser_unicode_string_fields},

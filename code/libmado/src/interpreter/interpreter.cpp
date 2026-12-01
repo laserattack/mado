@@ -25,48 +25,47 @@ bool check_string(const std::string &value,
                   mado::query::Ast_Comparison_Operator op) {
 
     const std::string value_lower = mado::common::utf8_tolower(value);
-    const std::string pattern_lower = mado::common::utf8_tolower(pattern);
 
     switch (op) {
     case mado::query::Ast_Comparison_Operator::Eq: // =
-        return value_lower == pattern_lower;
+        return value_lower == pattern;
     case mado::query::Ast_Comparison_Operator::Ne: // !=
-        return value_lower != pattern_lower;
+        return value_lower != pattern;
 
     case mado::query::Ast_Comparison_Operator::Substr: // ~
-        return value_lower.find(pattern_lower) != std::string::npos;
+        return value_lower.find(pattern) != std::string::npos;
     case mado::query::Ast_Comparison_Operator::Nsubstr: // !~
-        return value_lower.find(pattern_lower) == std::string::npos;
+        return value_lower.find(pattern) == std::string::npos;
 
     case mado::query::Ast_Comparison_Operator::Starts: // ^~
-        return value_lower.starts_with(pattern_lower);
+        return value_lower.starts_with(pattern);
     case mado::query::Ast_Comparison_Operator::Nstarts: // !^~
-        return !value_lower.starts_with(pattern_lower);
+        return !value_lower.starts_with(pattern);
 
     case mado::query::Ast_Comparison_Operator::Ends: // $~
-        return value_lower.ends_with(pattern_lower);
+        return value_lower.ends_with(pattern);
     case mado::query::Ast_Comparison_Operator::Nends: // !$~
-        return !value_lower.ends_with(pattern_lower);
+        return !value_lower.ends_with(pattern);
 
     case mado::query::Ast_Comparison_Operator::Fuzzy: // ~~
-        return fuzzy_contains(pattern_lower, value_lower);
+        return fuzzy_contains(pattern, value_lower);
     case mado::query::Ast_Comparison_Operator::Nfuzzy: // !~~
-        return !fuzzy_contains(pattern_lower, value_lower);
+        return !fuzzy_contains(pattern, value_lower);
 
     case mado::query::Ast_Comparison_Operator::Gt: // >
-        return value_lower > pattern_lower;
+        return value_lower > pattern;
     case mado::query::Ast_Comparison_Operator::Lt: // <
-        return value_lower < pattern_lower;
+        return value_lower < pattern;
 
     case mado::query::Ast_Comparison_Operator::Ge: // >=
-        return value_lower >= pattern_lower;
+        return value_lower >= pattern;
     case mado::query::Ast_Comparison_Operator::Le: // <=
-        return value_lower <= pattern_lower;
+        return value_lower <= pattern;
 
     case mado::query::Ast_Comparison_Operator::Glob: // %~
-        return mado::common::Glob_Pattern(pattern_lower.c_str()).matches(value_lower) == true;
+        return mado::common::Glob_Pattern(pattern.c_str()).matches(value_lower) == true;
     case mado::query::Ast_Comparison_Operator::Nglob: // !%~
-        return mado::common::Glob_Pattern(pattern_lower.c_str()).matches(value_lower) == false;
+        return mado::common::Glob_Pattern(pattern.c_str()).matches(value_lower) == false;
     }
     return false;
 }

@@ -38,7 +38,11 @@ mado ls -- 'name ~ "login redirect"'
 Aliases invoke the same command: `note` and `task` do not select a template.
 Use `-template` explicitly. Successful commands exit with status 0; errors exit
 with status 1. Help and diagnostics go to stderr; results go to stdout.
-`debug-ast` can print a partial AST before reporting a syntax error.
+`debug-ast` prints the optimized AST: string comparison values are converted
+to Unicode lowercase. For example, `mado debug-ast 'name = "ПРОЕКТ"'` prints
+`Comparison: Name Eq проект`. If parsing fails, it can print a partial AST
+before reporting the syntax error; that partial tree retains the original
+case of string values.
 `help`, `version`, and `debug-ast` do not require a repository. See
 [Output and sorting](output.md) and [Queries](queries.md) for their references.
 

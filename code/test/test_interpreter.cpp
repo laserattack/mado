@@ -5,6 +5,7 @@
 #include <mado/interpreter/interpreter.hpp>
 #include <mado/query/lexer.hpp>
 #include <mado/query/parser.hpp>
+#include <mado/query/ast_optimizer.hpp>
 
 #include <array>
 #include <cstdio>
@@ -814,8 +815,10 @@ static void test_fuzzy_subsequence_equivalence() {
         entry.set_body(value);
         for (const std::string &pattern : std::vector<std::string>{"", "a", "b", "ab", "ba", "aaa", "aaaaaac", std::string("\0b", 2)}) {
             const bool expected = mado::common::fuzzy_match(pattern, value, false).has_value();
-            const auto positive = ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Fuzzy, pattern);
-            const auto negative = ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Nfuzzy, pattern);
+            const auto positive = Ast_Optimizer::optimize(
+                ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Fuzzy, pattern));
+            const auto negative = Ast_Optimizer::optimize(
+                ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Nfuzzy, pattern));
             correct &= matches(entry, positive.get()) == expected && matches(entry, negative.get()) != expected;
         }
     }
@@ -835,8 +838,10 @@ static void test_fuzzy_exhaustive_equivalence() {
             for (size_t bits = pattern_bits; bits > 1; bits >>= 1)
                 pattern += (bits & 1) ? 'a' : 'b';
             const bool expected = mado::common::fuzzy_match(pattern, value, false).has_value();
-            const auto positive = ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Fuzzy, pattern);
-            const auto negative = ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Nfuzzy, pattern);
+            const auto positive = Ast_Optimizer::optimize(
+                ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Fuzzy, pattern));
+            const auto negative = Ast_Optimizer::optimize(
+                ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Nfuzzy, pattern));
             correct &= matches(entry, positive.get()) == expected && matches(entry, negative.get()) != expected;
         }
     }
@@ -861,8 +866,10 @@ static void test_fuzzy_generated_equivalence() {
         entry.set_body(value);
         const bool expected = mado::common::fuzzy_match(mado::common::utf8_tolower(pattern),
                                                        mado::common::utf8_tolower(value), false).has_value();
-        const auto positive = ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Fuzzy, pattern);
-        const auto negative = ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Nfuzzy, pattern);
+        const auto positive = Ast_Optimizer::optimize(
+            ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Fuzzy, pattern));
+        const auto negative = Ast_Optimizer::optimize(
+            ast_make_comparison(Ast_Comparison_Field::Body, Ast_Comparison_Operator::Nfuzzy, pattern));
         correct &= matches(entry, positive.get()) == expected && matches(entry, negative.get()) != expected;
     }
     test(correct);

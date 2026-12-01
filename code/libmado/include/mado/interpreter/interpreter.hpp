@@ -8,7 +8,10 @@ namespace mado::interpreter {
 
 class Interpreter {
   public:
-    /// Evaluates a query AST against an entry. A null filter matches every
+    /// Evaluates an AST returned by Parser::parse against an entry. Manually
+    /// built trees must be normalized with Ast_Optimizer::optimize first.
+    /// Entry values are lowercased during evaluation.
+    /// A null filter matches every
     /// entry. Logical nodes use AND, OR, XOR, and NOT; special nodes test for
     /// empty name/status/tags, zero priority, or the never deadline. Field
     /// comparisons use numeric ordering for priority and string operators for

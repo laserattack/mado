@@ -1,8 +1,8 @@
 # Benchmarks
 
-Measured on December 1, 2026, outside the execution sandbox.
+Measured on December 2, 2026, outside the execution sandbox.
 
-- Version: `mado 6.0.0`.
+- Version: `mado 8.0.0`.
 - Hardware: Apple M4, 10 CPU cores, 16 GiB RAM.
 - OS: macOS 15.8.3 (24H241), arm64.
 - Build: Apple Clang 17.0.0, Meson release, `-O3 -DNDEBUG`, no sanitizers or LTO.
@@ -33,20 +33,16 @@ reports in bytes; it excludes the generator and the OS filesystem cache.
 
 | Mode | Median, s | Min–max, s | Peak RSS, MiB |
 | --- | ---: | ---: | ---: |
-| Sequential (no `--jobs`) | 8.911 | 8.777–9.513 | 2.38 |
-| `--jobs 2` | 4.429 | 4.315–4.492 | 35.02 |
-| `--jobs 3` | 2.946 | 2.913–2.969 | 34.94 |
-| `--jobs 4` | 2.275 | 2.269–2.320 | 35.28 |
-| `--jobs 5` | 1.870 | 1.827–1.943 | 35.44 |
-| `--jobs 6` | 1.728 | 1.674–1.963 | 35.44 |
-| `--jobs 7` | 1.875 | 1.804–1.956 | 35.53 |
-| `--jobs 8` | 2.418 | 2.193–2.564 | 35.59 |
-| `--jobs 9` | 3.336 | 3.091–3.506 | 35.61 |
-| `--jobs 10` | 4.175 | 3.725–4.795 | 35.67 |
-
-Best parallel median: **1.728 s with 6 threads**, compared with
-**8.911 s sequentially**. This is a simple execution-mode comparison on one
-synthetic dataset, not a before/after optimization study.
+| Sequential (no `--jobs`) | 9.502 | 9.417–9.769 | 2.36 |
+| `--jobs 2` | 4.820 | 4.790–4.863 | 35.22 |
+| `--jobs 3` | 3.291 | 3.271–3.364 | 35.22 |
+| `--jobs 4` | 2.609 | 2.583–2.831 | 35.38 |
+| `--jobs 5` | 2.072 | 2.014–2.143 | 35.44 |
+| `--jobs 6` | 1.755 | 1.746–1.977 | 35.45 |
+| `--jobs 7` | 1.678 | 1.654–1.762 | 35.50 |
+| `--jobs 8` | 1.812 | 1.794–1.844 | 35.58 |
+| `--jobs 9` | 2.280 | 2.251–2.403 | 35.58 |
+| `--jobs 10` | 3.496 | 3.250–3.597 | 35.69 |
 
 ---
 

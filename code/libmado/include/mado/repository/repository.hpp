@@ -66,6 +66,8 @@ struct Remove_Result {
     std::vector<Remove_Failure> failed;
 };
 
+/// Accepts query filters returned by Parser::parse. Manually built filters
+/// must first be normalized with Ast_Optimizer::optimize. Null filters match all.
 class Repository {
   public:
     /// Finds a directory named exactly MADO/ starting from `from` and going up the tree.

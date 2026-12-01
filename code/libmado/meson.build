@@ -16,6 +16,7 @@ libmado_src = [
   'src/query/lexer.cpp',
   'src/query/time_macro.cpp',
   'src/query/ast.cpp',
+  'src/query/ast_optimizer.cpp',
   'src/query/parser.cpp',
 
   # interpreter

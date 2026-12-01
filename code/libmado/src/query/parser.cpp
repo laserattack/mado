@@ -1,5 +1,6 @@
 #include <mado/common/text_utils.hpp>
 #include <mado/query/parser.hpp>
+#include <mado/query/ast_optimizer.hpp>
 
 #include <utf8proc/utf8proc.h>
 
@@ -214,7 +215,7 @@ std::unique_ptr<Ast_Node> Parser::parse() {
         throw Parse_Error("Expected a binary operator or the end of the query" + unexpected_input(get_it()), get_it());
     }
 
-    return ast;
+    return Ast_Optimizer::optimize(std::move(ast));
 }
 
 // expr bin_op expr

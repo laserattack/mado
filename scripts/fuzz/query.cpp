@@ -5,6 +5,7 @@
 #include <mado/interpreter/interpreter.hpp>
 #include <mado/query/lexer.hpp>
 #include <mado/query/parser.hpp>
+#include <mado/query/ast_optimizer.hpp>
 
 #include <algorithm>
 #include <cstdlib>
@@ -52,7 +53,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     const bool fuzzy_expected = mado::common::fuzzy_match(lower_pattern, lower_text, false).has_value();
     for (const auto op : {mado::query::Ast_Comparison_Operator::Fuzzy,
                           mado::query::Ast_Comparison_Operator::Nfuzzy}) {
-        const auto ast = mado::query::ast_make_comparison(mado::query::Ast_Comparison_Field::Body, op, pattern);
+        const auto ast = mado::query::Ast_Optimizer::optimize(
+            mado::query::ast_make_comparison(mado::query::Ast_Comparison_Field::Body, op, pattern));
         const bool expected = op == mado::query::Ast_Comparison_Operator::Fuzzy ? fuzzy_expected : !fuzzy_expected;
         if (interpreter.evaluate(ast.get(), entry) != expected)
             std::abort();
@@ -61,6 +63,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     const mado::common::Glob_Pattern compiled(lower_pattern.c_str());
     if (compiled.matches(lower_text) != reference_glob_match(lower_pattern, lower_text))
         std::abort();
+
+    for (const auto op : {mado::query::Ast_Comparison_Operator::Glob,
+                          mado::query::Ast_Comparison_Operator::Nglob}) {
+        const auto ast = mado::query::Ast_Optimizer::optimize(
+            mado::query::ast_make_comparison(mado::query::Ast_Comparison_Field::Body, op, pattern));
+        const auto result = reference_glob_match(lower_pattern, lower_text);
+        const bool expected = result == (op == mado::query::Ast_Comparison_Operator::Glob);
+        if (interpreter.evaluate(ast.get(), entry) != expected)
+            std::abort();
+    }
 
     return 0;
 }
