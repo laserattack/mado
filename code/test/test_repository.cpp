@@ -263,6 +263,54 @@ static void test_header_line_limit_boundary() {
     test(correct);
 }
 
+static void test_header_block_boundaries() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const auto directory = make_entry(tmp.path(), "20260101-000000", "");
+    const std::string prefix = "- NAME: ";
+    constexpr size_t block_boundary = 8192;
+    bool correct = true;
+
+    for (size_t length : {size_t{0}, block_boundary - 1, block_boundary, block_boundary + 1,
+                          block_boundary * 2 - 1, MAX_HEADER_LINE_BYTES}) {
+        const std::string name(length >= prefix.size() ? length - prefix.size() : 0, 'n');
+        for (const std::string ending : {"", "\n", "\r\n"}) {
+            const std::string content = prefix + name + ending;
+#ifdef _WIN32
+            const std::string expected_body = prefix + name + (ending.empty() ? "" : "\n");
+#else
+            const std::string &expected_body = content;
+#endif
+            std::ofstream(directory / ENTRY_FILE, std::ios::binary) << content;
+            for (bool load_body : {false, true}) {
+                const auto entries = repo.find(nullptr, load_body);
+                correct &= entries.size() == 1 && entries[0].name() == name &&
+                           entries[0].body() == (load_body ? expected_body : "");
+            }
+        }
+    }
+
+    test(correct);
+}
+
+static void test_body_blocks_preserve_bytes() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const std::string name = "Имя🙂";
+    const std::string content = "- NAME: " + name + "\n" +
+        std::string(MAX_HEADER_LINES - 1, '\n') + std::string("a\0b\r", 4) +
+        std::string(MAX_HEADER_LINE_BYTES * 2, 'x') + "\nlast line";
+    make_entry(tmp.path(), "20260101-000000", content);
+    bool correct = true;
+
+    for (size_t workers : {size_t{1}, size_t{4}}) {
+        const auto entries = repo.find(nullptr, true, workers);
+        correct &= entries.size() == 1 && entries[0].name() == name && entries[0].body() == content;
+    }
+
+    test(correct);
+}
+
 static void test_header_line_limit_errors() {
     Temp_Dir tmp;
     const auto repo = Repository::init(tmp.path(), true);
@@ -313,6 +361,32 @@ static void test_header_line_limit_errors() {
 
     test(correct && iteration_rejected && !callback_called && removal_rejected &&
          std::filesystem::is_regular_file(main));
+}
+
+static void test_header_limit_unterminated_cr() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const auto directory = make_entry(tmp.path(), "20260101-000000", "");
+    const auto main = directory / ENTRY_FILE;
+    const std::string content = std::string(MAX_HEADER_LINE_BYTES, 'x') + "\r";
+    std::ofstream(main, std::ios::binary) << content;
+    const std::string message = "Metadata line 1 exceeds " +
+        std::to_string(MAX_HEADER_LINE_BYTES) + " bytes in " + main.string();
+    bool correct = true;
+
+    for (bool load_body : {false, true}) {
+        for (size_t workers : {size_t{1}, size_t{4}}) {
+            bool rejected = false;
+            try {
+                repo.find(nullptr, load_body, workers);
+            } catch (const Metadata_Error &error) {
+                rejected = error.what() == message;
+            }
+            correct &= rejected;
+        }
+    }
+
+    test(correct);
 }
 
 static void test_body_lines_have_no_length_limit() {
@@ -841,6 +915,97 @@ static void test_open_skips_lowercase_directory() {
 
     const auto repo = Repository::open(nested);
     test(repo && repo->root() == root && !Repository::open_at(nested));
+}
+
+static void test_repository_directory_case_variants() {
+    Temp_Dir tmp;
+    const auto parent_root = tmp.path() / ENTRY_DIR;
+    const auto nested = tmp.path() / "nested";
+    std::filesystem::create_directory(parent_root);
+    std::filesystem::create_directory(nested);
+    const std::string repository_name = ENTRY_DIR;
+    const size_t variant_count = size_t{1} << repository_name.size();
+    bool correct = true;
+
+    for (size_t variant = 0; variant < variant_count; ++variant) {
+        std::string name = repository_name;
+        for (size_t position = 0; position < name.size(); ++position) {
+            if (variant & (size_t{1} << position))
+                name[position] += 'a' - 'A';
+        }
+
+        const auto directory = nested / name;
+        std::filesystem::create_directory(directory);
+        const auto direct = Repository::open_at(nested);
+        const auto found = Repository::open(nested);
+        const bool exact = name == repository_name;
+        correct &= bool(direct) == exact && found &&
+                   found->root() == (exact ? directory : parent_root);
+        std::filesystem::remove(directory);
+    }
+
+    test(correct);
+}
+
+static void test_markdown_filename_case_variants() {
+    Temp_Dir tmp;
+    const auto repo = Repository::init(tmp.path(), true);
+    const auto directory = make_entry(tmp.path(), "20260101-000000", "");
+    std::filesystem::remove(directory / ENTRY_FILE);
+    bool correct = true;
+
+    for (size_t extension_index = 0; extension_index < std::size(MARKDOWN_EXTENSIONS); ++extension_index) {
+        const std::string extension = MARKDOWN_EXTENSIONS[extension_index];
+        std::string upper_extension = extension;
+        for (char &character : upper_extension) {
+            if (character >= 'a' && character <= 'z')
+                character -= 'a' - 'A';
+        }
+
+        for (const std::string &filename : {"main" + extension, "Main" + extension,
+                                          "MAIN" + upper_extension, "main" + upper_extension}) {
+            const auto wrong = directory / filename;
+            std::ofstream(wrong) << "- NAME: Wrong case\n";
+            for (size_t workers : {size_t{1}, size_t{4}})
+                correct &= repo.find(nullptr, true, workers).empty();
+
+            const auto empty_index = repo.dump_mtimes();
+            std::ifstream empty_input(empty_index);
+            const std::string empty_contents(std::istreambuf_iterator<char>(empty_input), {});
+            correct &= empty_contents.find(directory.filename().string()) == std::string::npos;
+            empty_input.close();
+
+            // A wrong-case candidate must not hide a different supported suffix.
+            const std::string fallback_extension =
+                MARKDOWN_EXTENSIONS[(extension_index + 1) % std::size(MARKDOWN_EXTENSIONS)];
+            const auto fallback = directory / (std::string(ENTRY_FILE_STEM) + fallback_extension);
+            std::ofstream(fallback) << "- NAME: Exact case\n";
+            for (size_t workers : {size_t{1}, size_t{4}}) {
+                const auto entries = repo.find(nullptr, true, workers);
+                correct &= entries.size() == 1 && entries[0].name() == "Exact case" &&
+                           entries[0].path() == fallback;
+            }
+
+            const auto original = std::filesystem::last_write_time(fallback);
+            const auto wrong_time = std::filesystem::last_write_time(wrong);
+            const auto index = repo.dump_mtimes();
+            std::filesystem::last_write_time(fallback, original + std::chrono::hours(24));
+            repo.restore_mtimes(index, true);
+            correct &= std::filesystem::last_write_time(fallback) == original &&
+                       std::filesystem::last_write_time(wrong) == wrong_time;
+            std::filesystem::remove(fallback);
+            bool rejected = false;
+            try {
+                repo.restore_mtimes(index, true);
+            } catch (const Repository_Error &error) {
+                rejected = std::string_view(error.what()).starts_with("Missing regular entry file ");
+            }
+            correct &= rejected && std::filesystem::last_write_time(wrong) == wrong_time;
+            std::filesystem::remove(wrong);
+        }
+    }
+
+    test(correct);
 }
 
 static void test_for_each_matching_filters_entries() {
@@ -2384,7 +2549,10 @@ int main() {
         {"Opened file mtime", "preserve pre-epoch timestamp rounding to clock precision", test_opened_file_mtime_preserves_clock_precision},
 #endif
         {"Header line limit boundary", "accept exact byte limits with LF, CRLF or EOF", test_header_line_limit_boundary},
+        {"Header block boundaries", "preserve fields and body across read boundaries", test_header_block_boundaries},
+        {"Body blocks", "preserve null bytes, Unicode and long body lines", test_body_blocks_preserve_bytes},
         {"Header line limit errors", "reject oversized lines in all loading modes without deletion", test_header_line_limit_errors},
+        {"Header limit without LF", "count a final CR toward the header line limit", test_header_limit_unterminated_cr},
         {"Body line lengths", "preserve unlimited lines after the metadata header", test_body_lines_have_no_length_limit},
         {"Create oversized metadata", "report the header limit and clean up the new entry", test_create_reports_oversized_metadata},
         {"Header views", "retain owned metadata and original body after buffer reuse", test_header_views_keep_owned_values},
@@ -2447,6 +2615,8 @@ int main() {
 #ifndef _WIN32
         {"Special repository objects", "skip FIFOs, sockets and device links", test_special_repository_objects},
 #endif
+        {"Repository directory case variants", "require exact MADO spelling for every case variant", test_repository_directory_case_variants},
+        {"Markdown filename case variants", "require exact stem and suffix case in find and mtime operations", test_markdown_filename_case_variants},
         {"Open skips lowercase directory", "only the exact repository directory name matches", test_open_skips_lowercase_directory},
         {"For each matching", "visit matching entries through the public API", test_for_each_matching_filters_entries},
         {"Stop matching iteration", "stop after the callback returns false", test_for_each_matching_stops_on_false},

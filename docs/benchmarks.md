@@ -3,7 +3,6 @@
 Measured on December 1, 2026, outside the execution sandbox.
 
 - Version: `mado 6.0.0`.
-- Commit: `1ba08098407d2e6ff8b38b60ecfde8fb810378eb` (only documentation/instructions changed).
 - Hardware: Apple M4, 10 CPU cores, 16 GiB RAM.
 - OS: macOS 15.8.3 (24H241), arm64.
 - Build: Apple Clang 17.0.0, Meson release, `-O3 -DNDEBUG`, no sanitizers or LTO.
@@ -34,19 +33,19 @@ reports in bytes; it excludes the generator and the OS filesystem cache.
 
 | Mode | Median, s | Min–max, s | Peak RSS, MiB |
 | --- | ---: | ---: | ---: |
-| Sequential (no `--jobs`) | 11.396 | 11.353–11.873 | 2.38 |
-| `--jobs 2` | 6.167 | 6.069–6.532 | 35.30 |
-| `--jobs 3` | 4.148 | 4.108–4.300 | 35.36 |
-| `--jobs 4` | 3.151 | 3.092–3.247 | 35.09 |
-| `--jobs 5` | 2.545 | 2.527–2.784 | 35.34 |
-| `--jobs 6` | 2.408 | 2.331–2.514 | 35.47 |
-| `--jobs 7` | 2.437 | 2.340–2.494 | 35.58 |
-| `--jobs 8` | 2.740 | 2.613–2.858 | 35.62 |
-| `--jobs 9` | 3.332 | 3.224–3.888 | 35.70 |
-| `--jobs 10` | 3.913 | 3.601–4.060 | 35.77 |
+| Sequential (no `--jobs`) | 8.911 | 8.777–9.513 | 2.38 |
+| `--jobs 2` | 4.429 | 4.315–4.492 | 35.02 |
+| `--jobs 3` | 2.946 | 2.913–2.969 | 34.94 |
+| `--jobs 4` | 2.275 | 2.269–2.320 | 35.28 |
+| `--jobs 5` | 1.870 | 1.827–1.943 | 35.44 |
+| `--jobs 6` | 1.728 | 1.674–1.963 | 35.44 |
+| `--jobs 7` | 1.875 | 1.804–1.956 | 35.53 |
+| `--jobs 8` | 2.418 | 2.193–2.564 | 35.59 |
+| `--jobs 9` | 3.336 | 3.091–3.506 | 35.61 |
+| `--jobs 10` | 4.175 | 3.725–4.795 | 35.67 |
 
-Best parallel median: **2.408 s with 6 threads**, compared with
-**11.396 s sequentially**. This is a simple execution-mode comparison on one
+Best parallel median: **1.728 s with 6 threads**, compared with
+**8.911 s sequentially**. This is a simple execution-mode comparison on one
 synthetic dataset, not a before/after optimization study.
 
 ---

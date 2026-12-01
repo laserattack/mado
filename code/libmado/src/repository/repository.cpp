@@ -12,7 +12,6 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
-#include <cstdio>
 #include <exception>
 #include <fstream>
 #include <iomanip>
@@ -158,18 +157,19 @@ std::optional<std::filesystem::path> find_markdown_file(
 // Owns the checked file object and buffers reads without reopening its path.
 class Regular_File : public std::streambuf {
   public:
-    explicit Regular_File(const std::filesystem::path &path, [[maybe_unused]] bool text_mode = false)
+    explicit Regular_File(const std::filesystem::path &path, [[maybe_unused]] bool text_mode = false,
+                          bool checked_regular = false)
         : path_(path) {
-        if (!std::filesystem::is_regular_file(path_))
+        if (!checked_regular && !std::filesystem::is_regular_file(path_))
             throw Repository_Error("Missing regular file " + path_.string());
 
 #ifdef _WIN32
-        const int descriptor = _wopen(path_.c_str(), _O_RDONLY | (text_mode ? _O_TEXT : _O_BINARY) | _O_NOINHERIT);
+        descriptor_.value = _wopen(path_.c_str(), _O_RDONLY | (text_mode ? _O_TEXT : _O_BINARY) | _O_NOINHERIT);
 #else
         // A FIFO substituted after the preliminary check must not block open().
-        const int descriptor = ::open(path_.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        descriptor_.value = ::open(path_.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 #endif
-        if (descriptor < 0) {
+        if (descriptor_.value < 0) {
             const int error = errno;
             if (error == ENOENT || error == ENOTDIR)
                 throw Repository_Error("Missing regular file " + path_.string());
@@ -177,22 +177,7 @@ class Regular_File : public std::streambuf {
         }
 
 #ifdef _WIN32
-        file_.reset(_fdopen(descriptor, text_mode ? "r" : "rb"));
-#else
-        file_.reset(fdopen(descriptor, "r"));
-#endif
-        if (!file_) {
-            const int error = errno;
-#ifdef _WIN32
-            _close(descriptor);
-#else
-            ::close(descriptor);
-#endif
-            fail("Cannot open stream for", std::error_code(error, std::generic_category()));
-        }
-
-#ifdef _WIN32
-        const auto handle = reinterpret_cast<HANDLE>(_get_osfhandle(descriptor));
+        const auto handle = reinterpret_cast<HANDLE>(_get_osfhandle(descriptor_.value));
         SetLastError(ERROR_SUCCESS);
         const DWORD type = GetFileType(handle);
         const DWORD type_error = GetLastError();
@@ -215,7 +200,7 @@ class Regular_File : public std::streambuf {
                                           windows_epoch_seconds);
 #else
         struct stat information{};
-        if (fstat(descriptor, &information) != 0)
+        if (fstat(descriptor_.value, &information) != 0)
             fail("Cannot stat", std::error_code(errno, std::generic_category()));
         if (!S_ISREG(information.st_mode))
             throw Repository_Error("Missing regular file " + path_.string());
@@ -240,15 +225,74 @@ class Regular_File : public std::streambuf {
 
     std::time_t mtime() const { return mtime_; }
 
+    std::string_view read_block() {
+        if (eof_)
+            return {};
+
+#ifdef _WIN32
+        const auto count = _read(descriptor_.value, buffer_.data(), static_cast<unsigned>(buffer_.size()));
+#else
+        const auto count = ::read(descriptor_.value, buffer_.data(), buffer_.size());
+#endif
+        if (count < 0)
+            fail("Cannot read", std::error_code(errno ? errno : EIO, std::generic_category()));
+
+        eof_ = count == 0;
+        return {buffer_.data(), static_cast<size_t>(count)};
+    }
+
+    bool read_header_line(std::string_view &line, std::string &storage,
+                          int line_number, std::string *body) {
+        storage.clear();
+
+        for (;;) {
+            if (pending_.empty()) {
+                pending_ = read_block();
+                if (body)
+                    body->append(pending_);
+
+                if (pending_.empty()) {
+                    if (storage.size() > MAX_HEADER_LINE_BYTES)
+                        header_too_long(line_number);
+                    line = storage;
+                    return !line.empty();
+                }
+            }
+
+            const auto newline = pending_.find('\n');
+            const auto part = pending_.substr(0, newline);
+            const auto length = storage.size() + part.size();
+            const bool terminated = newline != std::string_view::npos;
+            const bool trailing_cr = !part.empty() ? part.back() == '\r'
+                                                  : !storage.empty() && storage.back() == '\r';
+            // A CR at the limit is provisional until the next byte is known.
+            if (length > MAX_HEADER_LINE_BYTES &&
+                !(length == MAX_HEADER_LINE_BYTES + 1 && trailing_cr))
+                header_too_long(line_number);
+
+            if (terminated) {
+                if (storage.empty()) {
+                    line = part;
+                } else {
+                    storage.append(part);
+                    line = storage;
+                }
+                pending_.remove_prefix(newline + 1);
+                return true;
+            }
+
+            storage.append(part);
+            pending_ = {};
+        }
+    }
+
   protected:
     int_type underflow() override {
-        const auto count = std::fread(buffer_.data(), 1, buffer_.size(), file_.get());
-        if (std::ferror(file_.get()))
-            fail("Cannot read", std::error_code(errno ? errno : EIO, std::generic_category()));
-        if (count == 0)
+        const auto block = read_block();
+        if (block.empty())
             return traits_type::eof();
 
-        setg(buffer_.data(), buffer_.data(), buffer_.data() + count);
+        setg(buffer_.data(), buffer_.data(), buffer_.data() + block.size());
         return traits_type::to_int_type(*gptr());
     }
 
@@ -257,32 +301,33 @@ class Regular_File : public std::streambuf {
         throw std::runtime_error(std::string(operation) + " " + path_.string() + ": " + error.message());
     }
 
-    static constexpr size_t buffer_bytes = 8192;
-    std::filesystem::path path_;
-    std::unique_ptr<FILE, decltype(&std::fclose)> file_{nullptr, &std::fclose};
-    std::array<char, buffer_bytes> buffer_{};
-    std::time_t mtime_{};
-};
-
-bool read_header_line(std::istream &in, std::string &line,
-                      const std::filesystem::path &path, int line_number) {
-    line.clear();
-    char character;
-    while (in.get(character)) {
-        if (character == '\n')
-            return true;
-
-        // Allow the CR in CRLF without counting it toward the limit.
-        if (line.size() >= MAX_HEADER_LINE_BYTES &&
-            !(line.size() == MAX_HEADER_LINE_BYTES && character == '\r' && in.peek() == '\n'))
-            throw Metadata_Error("Metadata line " + std::to_string(line_number) + " exceeds " +
-                                 std::to_string(MAX_HEADER_LINE_BYTES) + " bytes in " + path.string());
-
-        line += character;
+    [[noreturn]] void header_too_long(int line_number) const {
+        throw Metadata_Error("Metadata line " + std::to_string(line_number) + " exceeds " +
+                             std::to_string(MAX_HEADER_LINE_BYTES) + " bytes in " + path_.string());
     }
 
-    return !line.empty() && !in.bad();
-}
+    struct File_Descriptor {
+        int value = -1;
+
+        ~File_Descriptor() {
+            if (value >= 0) {
+#ifdef _WIN32
+                _close(value);
+#else
+                ::close(value);
+#endif
+            }
+        }
+    };
+
+    static constexpr size_t buffer_bytes = 8192;
+    std::filesystem::path path_;
+    File_Descriptor descriptor_;
+    std::array<char, buffer_bytes> buffer_;
+    std::string_view pending_;
+    std::time_t mtime_{};
+    bool eof_ = false;
+};
 
 std::string_view trim_view(std::string_view text) {
     constexpr std::string_view whitespace = " \t\r\n";
@@ -740,15 +785,12 @@ mado::entry::Entry Repository::load_one(const std::filesystem::path &entry_dir,
                                                bool load_body) const {
     mado::entry::Entry e;
 
-    auto main_md = find_markdown_file(entry_dir, ENTRY_FILE_STEM, true)
-                       .value_or(entry_dir / ENTRY_FILE);
+    auto main_md = find_markdown_file(entry_dir, ENTRY_FILE_STEM, true);
+    if (!main_md)
+        throw Repository_Error("Missing regular file " + (entry_dir / ENTRY_FILE).string());
 
-    if (!std::filesystem::is_regular_file(main_md) || !has_exact_filename(main_md))
-        throw Repository_Error("Missing regular file " + main_md.string());
-
-    Regular_File file(main_md, true);
-    std::istream in(&file);
-    in.exceptions(std::ios::badbit);
+    // Selection already checked the path; inspect the opened object again below.
+    Regular_File file(*main_md, true, true);
 
     // Time comes from the directory name.
     std::string dir_name = entry_dir.filename().string();
@@ -766,10 +808,11 @@ mado::entry::Entry Repository::load_one(const std::filesystem::path &entry_dir,
     // Type, modification time and contents all refer to the same opened object.
     e.set_mtime(mado::common::format_timestamp_utc(file.mtime()));
 
-    e.set_path(std::move(main_md));
+    e.set_path(std::move(*main_md));
 
     std::string body;
-    std::string line;
+    std::string line_storage;
+    std::string_view line;
     int line_number = 0;
 
     bool has_name = false;
@@ -778,21 +821,9 @@ mado::entry::Entry Repository::load_one(const std::filesystem::path &entry_dir,
     bool has_priority = false;
     bool has_deadline = false;
 
-    while (load_body || line_number < MAX_HEADER_LINES) {
-        const bool has_line = line_number < MAX_HEADER_LINES
-            ? read_header_line(in, line, e.path(), line_number + 1)
-            : static_cast<bool>(std::getline(in, line));
-        if (!has_line)
+    while (line_number < MAX_HEADER_LINES) {
+        if (!file.read_header_line(line, line_storage, line_number + 1, load_body ? &body : nullptr))
             break;
-
-        if (load_body) {
-            body += line;
-            if (!in.eof())
-                body += '\n';
-        }
-
-        if (line_number >= MAX_HEADER_LINES)
-            continue;
 
         ++line_number;
 
@@ -821,8 +852,12 @@ mado::entry::Entry Repository::load_one(const std::filesystem::path &entry_dir,
         }
     }
 
-    if (load_body)
+    if (load_body) {
+        for (auto block = file.read_block(); !block.empty(); block = file.read_block())
+            body.append(block);
+
         e.set_body(std::move(body));
+    }
 
     return e;
 }

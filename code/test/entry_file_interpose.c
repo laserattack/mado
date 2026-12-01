@@ -10,6 +10,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+static int READ_DESCRIPTOR = -1;
+static const size_t SHORT_READ_BYTES = 7;
+
 static int select_path(const char *path) {
     static int used = 0;
     const char *target = getenv("MADO_TEST_ENTRY_PATH");
@@ -67,6 +70,9 @@ static int test_open(const char *path, int flags, mode_t mode) {
         return -1;
     const int descriptor = real_open(path, flags, mode);
     after_open(path, selected, descriptor >= 0);
+    if (selected && (strcmp(getenv("MADO_TEST_ENTRY_MODE"), "read-error") == 0 ||
+                     strcmp(getenv("MADO_TEST_ENTRY_MODE"), "short-read") == 0))
+        READ_DESCRIPTOR = descriptor;
     return descriptor;
 }
 
@@ -100,12 +106,31 @@ int open(const char *path, int flags, ...) {
 }
 
 #ifdef __APPLE__
+static ssize_t test_read(int descriptor, void *buffer, size_t count) {
+    ssize_t (*real_read)(int, void *, size_t) = read;
+#else
+ssize_t read(int descriptor, void *buffer, size_t count) {
+    ssize_t (*real_read)(int, void *, size_t) = dlsym(RTLD_NEXT, "read");
+#endif
+    if (descriptor == READ_DESCRIPTOR) {
+        if (strcmp(getenv("MADO_TEST_ENTRY_MODE"), "read-error") == 0) {
+            errno = EIO;
+            return -1;
+        }
+        if (count > SHORT_READ_BYTES)
+            count = SHORT_READ_BYTES;
+    }
+    return real_read(descriptor, buffer, count);
+}
+
+#ifdef __APPLE__
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     const void *replacement;
     const void *original;
 } INTERPOSITIONS[] = {
     {(const void *)interposed_open, (const void *)open},
     {(const void *)test_fopen, (const void *)fopen},
+    {(const void *)test_read, (const void *)read},
 };
 #else
 FILE *fopen(const char *path, const char *mode) {

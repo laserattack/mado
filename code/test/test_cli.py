@@ -196,6 +196,31 @@ class Cli_Tests(unittest.TestCase):
         self.test(self.check_error(result, "Cannot open " + str(entry)) and
                   "Permission denied" in result.stderr and entry.is_file())
 
+    @unittest.skipUnless(ENTRY_FILE_INTERPOSE, "POSIX read interposition required")
+    def test_entry_read_error_reports_os_reason(self):
+        entry = self.entry("20260101-000000", "- NAME: Original\n")
+        checks = []
+        for workers in ("1", "4"):
+            result = self.run_mado("ls", "-j", workers,
+                                   env=self.entry_substitution_environment(entry, "read-error"))
+            checks.append(self.check_error(result, "Cannot read " + str(entry)) and
+                          os.strerror(errno.EIO) in result.stderr and entry.is_file())
+        self.test(all(checks))
+
+    @unittest.skipUnless(ENTRY_FILE_INTERPOSE, "POSIX read interposition required")
+    def test_entry_short_reads_preserve_metadata_and_body(self):
+        entry = self.entry("20260101-000000", "- NAME: Имя🙂\n- TAGS: one, two\n\n" +
+                           "padding\n" * 40 + "needle in body")
+        checks = []
+        for workers in ("1", "4"):
+            result = self.run_mado("ls", "-j", workers, "-format", "jsonl",
+                                   "body ~ 'needle in body'",
+                                   env=self.entry_substitution_environment(entry, "short-read"))
+            rows = [json.loads(line) for line in result.stdout.splitlines()]
+            checks.append(result.returncode == 0 and result.stderr == "" and len(rows) == 1 and
+                          rows[0]["name"] == "Имя🙂" and rows[0]["tags"] == ["one", "two"])
+        self.test(all(checks))
+
     @unittest.skipUnless(ENTRY_FILE_INTERPOSE, "POSIX open interposition required")
     def test_entry_contents_and_mtime_use_opened_file(self):
         entry = self.entry("20260101-000000", "- NAME: Original\n\noriginal body\n")
